@@ -60,7 +60,8 @@ export function normalizeAgent(raw) {
   const id = str(raw.id || raw.agent_id || raw.agentId)
   if (!id) return null
   const caps = raw.capabilities || raw.capability || {}
-  const tags = arr(raw.tags || raw.labels)
+  // 中枢用 tagNames 承载标签组，一并并入 tags 供分类映射命中
+  const tags = [...new Set([...arr(raw.tags || raw.labels), ...arr(raw.tagNames)])]
   const enabled = raw.enabled === undefined || raw.enabled === null
     ? true
     : !(raw.enabled === 0 || raw.enabled === '0' || raw.enabled === false)
@@ -261,5 +262,29 @@ function buildHubPrompt(agent) {
   return desc
     ? `你是中枢管理系统下发的业务智能体「${agent.name}」。职责说明：${desc}。请以此身份回答，超出该职责的问题礼貌说明边界。`
     : `你是中枢管理系统下发的业务智能体「${agent.name}」。请以该身份回答用户问题。`
+}
+
+// ============ 智能体分组（内置 / 业务） ============
+
+/**
+ * 分组归属：只要是从中枢平台拉取下来的智能体，默认就是业务智能体；
+ * 其余为本系统内置智能体。分组不依赖标签或分类字段，避免中枢标签缺失时归类漂移。
+ */
+export function groupOf(agent) {
+  return agent && agent.source === 'hub' ? 'hub' : 'builtin'
+}
+
+export const GROUP_META = {
+  builtin: { key: 'builtin', label: '内置智能体', tip: '本系统提供 · 报告 / 写作 / 质检' },
+  hub: { key: 'hub', label: '业务智能体', tip: '中枢平台「智能体管理」下发' }
+}
+
+/** 按组拆分（组内保持原有顺序），供「两组 + 各组卡片列表」布局使用 */
+export function splitAgentGroups(agents) {
+  const groups = [{ ...GROUP_META.builtin, items: [] }, { ...GROUP_META.hub, items: [] }]
+  ;(Array.isArray(agents) ? agents : []).forEach((a) => {
+    groups[groupOf(a) === 'hub' ? 1 : 0].items.push(a)
+  })
+  return groups
 }
 

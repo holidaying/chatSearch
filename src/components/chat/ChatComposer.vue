@@ -161,6 +161,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { PLACEHOLDER_IMG } from '@/utils/excel'
+import { GROUP_META, groupOf } from '@/api/agent'
 
 const props = defineProps({
   sending: { type: Boolean, default: false },
@@ -235,11 +236,7 @@ watch(pickerList, (l) => {
 })
 
 /** 面板渲染行：在扁平候选里插入分组标题，保证 cursor 仍按 pickerList 下标导航 */
-const GROUP_META = {
-  builtin: { label: '内置智能体', tip: '报告 / 写作 / 质检' },
-  hub: { label: '业务智能体', tip: '中枢 · 智能体管理' }
-}
-const srcOf = (a) => (a && a.source === 'hub' ? 'hub' : 'builtin')
+const srcOf = groupOf
 const pickerRows = computed(() => {
   const rows = []
   const list = pickerList.value

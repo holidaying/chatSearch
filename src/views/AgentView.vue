@@ -46,44 +46,55 @@
         <div v-for="i in 8" :key="i" class="skel skeleton"></div>
       </section>
 
-      <!-- 卡片 -->
-      <section v-else-if="list.length" class="grid">
-        <article
-          v-for="a in list"
-          :key="a.id"
-          class="card"
-          :class="{ used: usedIds.has(a.id) }"
-          @click="enter(a)"
-        >
-          <div class="c-top">
-            <span class="c-icon" v-html="a.icon"></span>
-            <div class="c-head">
-              <h3 class="c-name">{{ a.name }}</h3>
-              <span class="c-cat">{{ a.category }}</span>
-            </div>
-            <span class="c-use">
-              开始对话
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" />
-              </svg>
-            </span>
-          </div>
+      <!-- 两组分区：内置智能体 / 业务智能体（中枢平台拉取即业务智能体），各组下面是卡片列表 -->
+      <template v-else-if="list.length">
+        <section v-for="g in groups" :key="g.key" class="group">
+          <header class="g-head">
+            <h2 class="g-title">{{ g.label }}</h2>
+            <span class="g-count">{{ g.items.length }}</span>
+            <p class="g-tip">{{ g.tip }}</p>
+          </header>
 
-          <p class="c-desc">{{ a.description }}</p>
+          <div v-if="g.items.length" class="grid">
+            <article
+              v-for="a in g.items"
+              :key="a.id"
+              class="card"
+              :class="{ used: usedIds.has(a.id) }"
+              @click="enter(a)"
+            >
+              <div class="c-top">
+                <span class="c-icon" v-html="a.icon"></span>
+                <div class="c-head">
+                  <h3 class="c-name">{{ a.name }}</h3>
+                  <span class="c-cat">{{ a.category }}</span>
+                </div>
+                <span class="c-use">
+                  开始对话
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" />
+                  </svg>
+                </span>
+              </div>
 
-          <div class="c-tags">
-            <span v-for="t in a.tags" :key="t" class="tag">{{ t }}</span>
-          </div>
+              <p class="c-desc">{{ a.description }}</p>
 
-          <div class="c-foot">
-            <span v-if="a.capabilities?.thinking" class="cap think">思考模式</span>
-            <span v-if="a.capabilities?.vision" class="cap vision">图片理解</span>
-            <span class="cap preset">{{ a.presetQuestions.length }} 个预设问题</span>
-            <span v-if="a.source === 'hub'" class="cap hub">中枢下发</span>
-            <span v-if="usedIds.has(a.id)" class="cap used">已有会话</span>
+              <div class="c-tags">
+                <span v-for="t in a.tags" :key="t" class="tag">{{ t }}</span>
+              </div>
+
+              <div class="c-foot">
+                <span v-if="a.capabilities?.thinking" class="cap think">思考模式</span>
+                <span v-if="a.capabilities?.vision" class="cap vision">图片理解</span>
+                <span class="cap preset">{{ a.presetQuestions.length }} 个预设问题</span>
+                <span v-if="g.key === 'hub'" class="cap hub">中枢下发</span>
+                <span v-if="usedIds.has(a.id)" class="cap used">已有会话</span>
+              </div>
+            </article>
           </div>
-        </article>
-      </section>
+          <p v-else class="g-empty">{{ emptyTip(g.key) }}</p>
+        </section>
+      </template>
 
       <section v-else class="empty">
         <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -107,7 +118,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppHeader from '@/components/AppHeader.vue'
 import { useChatStore } from '@/composables/useChatStore'
-import { agentCategories, DEFAULT_HUB_API_URL } from '@/api/agent'
+import { agentCategories, splitAgentGroups, DEFAULT_HUB_API_URL } from '@/api/agent'
 
 const router = useRouter()
 const { state, openAgentSession, initChat, ensureAgents } = useChatStore()
@@ -131,6 +142,17 @@ const list = computed(() => {
       .toLowerCase().includes(q)
   })
 })
+
+/** 两组分区：组内仍受搜索框与分类 Tab 过滤，中枢拉取的默认归业务组 */
+const groups = computed(() => splitAgentGroups(list.value))
+
+/** 空态文案要区分「被筛选掉」和「这组本来就没有」 */
+function emptyTip(key) {
+  if (kw.value || cat.value) return '该组没有匹配当前搜索 / 分类的智能体'
+  return key === 'hub'
+    ? '中枢平台暂无可用的业务智能体，可在「设置 → 中枢地址」检查后重试'
+    : '本系统暂无内置智能体'
+}
 
 async function load(force = false) {
   loading.value = true
@@ -217,6 +239,20 @@ onMounted(async () => {
 }
 
 /* 卡片网格 */
+/* 分组：内置 / 业务，各组标题下挂自己的卡片列表 */
+.group + .group { margin-top: 24px; }
+.g-head { display: flex; align-items: baseline; gap: 9px; margin: 0 0 12px; }
+.g-title { margin: 0; font-size: 14px; font-weight: 600; color: #E6EDF7; letter-spacing: .4px; }
+.g-count {
+  font-size: 11px; padding: 1px 7px; border-radius: 999px;
+  background: rgba(76, 141, 255, .14); color: #8FB8FF; border: 1px solid rgba(76, 141, 255, .28);
+}
+.g-tip { margin: 0; font-size: 11.5px; color: #6F829C; }
+.g-empty {
+  margin: 0; padding: 18px; border-radius: 12px; font-size: 12.5px; color: #8296B0;
+  border: 1px dashed rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .02);
+}
+
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
 .skel { height: 176px; border-radius: 14px; }
 .card {
