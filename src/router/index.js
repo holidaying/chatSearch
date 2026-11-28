@@ -1,0 +1,46 @@
+import { createRouter, createWebHistory } from 'vue-router'
+
+const routes = [
+  {
+    path: '/login',
+    name: 'Login',
+    component: () => import('@/views/LoginView.vue'),
+    meta: { title: '登录' }
+  },
+  {
+    // 融合查询：查询页 + 结果 Tab 页共用同一套 Tab 状态
+    path: '/query',
+    name: 'Query',
+    component: () => import('@/components/TabLayout.vue'),
+    meta: { title: '融合查询' }
+  },
+  {
+    // 人员轨迹：独立页面，独立头部
+    path: '/archive',
+    name: 'Archive',
+    component: () => import('@/views/ArchiveView.vue'),
+    meta: { title: '人员轨迹' }
+  },
+  {
+    path: '/',
+    redirect: '/query'
+  }
+]
+
+const router = createRouter({
+  history: createWebHistory(),
+  routes
+})
+
+router.beforeEach((to, from, next) => {
+  const isAuthenticated = localStorage.getItem('isLoggedIn')
+  if (to.path === '/login') {
+    next()
+  } else if (!isAuthenticated) {
+    next('/login')
+  } else {
+    next()
+  }
+})
+
+export default router

@@ -1,0 +1,19 @@
+[Unit]
+Description=Fusion Query System (人车物情融合查询系统) on :88
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/fusion-query
+ExecStart=/usr/bin/node /opt/fusion-query/server.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+Environment=PORT=88
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
