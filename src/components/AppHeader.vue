@@ -39,7 +39,7 @@
     <!-- 页面自定义导航（如查询结果 Tab 栏） -->
     <slot name="tabs" />
 
-    <!-- 右侧：用户信息 + 退出 -->
+    <!-- 右侧：用户信息（名称下方可进入模型设置） + 退出 -->
     <div class="navbar-right">
       <div class="user-info">
         <div class="user-avatar">
@@ -48,7 +48,17 @@
             <path d="M4 20c0-4 4-6 8-6s8 2 8 6" />
           </svg>
         </div>
-        <span class="username">{{ currentUser }}</span>
+        <div class="user-block">
+          <span class="username">{{ currentUser }}</span>
+          <button class="model-btn" type="button" title="配置可调用的大模型" @click="openModelManager">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            设置模型
+            <span v-if="modelCount" class="model-count">{{ modelCount }}</span>
+          </button>
+        </div>
       </div>
       <button class="logout-btn" @click="handleLogout">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -59,12 +69,22 @@
         退出
       </button>
     </div>
+
+    <ModelManager
+      :open="modelsOpen"
+      @close="modelsOpen = false"
+      @change="refreshModelCount"
+      @toast="flash"
+    />
   </header>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import ModelManager from './ModelManager.vue'
+import { useModelStore } from '@/composables/useModelStore'
+import { useToast } from '@/composables/useToast'
 
 defineProps({
   active: { type: String, default: 'query' },
@@ -74,6 +94,28 @@ defineProps({
 
 const router = useRouter()
 const currentUser = ref(localStorage.getItem('username') || 'Admin')
+
+const { modelState, ensureModels } = useModelStore()
+const { show: showToast } = useToast()
+const modelsOpen = ref(false)
+
+const modelCount = computed(() => modelState.list.filter((m) => m.enabled).length)
+
+onMounted(ensureModels)
+
+function openModelManager() {
+  modelsOpen.value = true
+}
+
+function refreshModelCount() {
+  // 列表为响应式单例，增删改后计数自动更新；此处只需保证已加载
+  ensureModels()
+}
+
+// 模型面板的操作提示：交由全局 ToastHost 以原右上角样式呈现
+function flash(msg) {
+  showToast(msg, 'info', 'header')
+}
 
 const modules = [
   {
@@ -87,6 +129,18 @@ const modules = [
     label: '人员轨迹',
     path: '/archive',
     icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v16"/><path d="M3 21h18"/><path d="M9 7h6"/><path d="M9 11h6"/></svg>'
+  },
+  {
+    id: 'chat',
+    label: '聊天助手',
+    path: '/chat',
+    icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>'
+  },
+  {
+    id: 'agent',
+    label: '智能体',
+    path: '/agent',
+    icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="7" width="16" height="12" rx="2"/><path d="M12 7V4"/><circle cx="9" cy="12.5" r="1"/><circle cx="15" cy="12.5" r="1"/><path d="M9.5 16h5"/><path d="M2 12v3"/><path d="M22 12v3"/></svg>'
   }
 ]
 
@@ -188,4 +242,20 @@ function handleLogout() {
 }
 .module-icon { display: flex; align-items: center; justify-content: center; }
 .module-label { line-height: 1; }
+
+/* 用户名下方的「设置模型」入口 */
+.user-block { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.model-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 19px; padding: 0 7px; border-radius: 6px; cursor: pointer;
+  font-family: inherit; font-size: 11.5px; font-weight: 500;
+  color: var(--text-muted); background: rgba(0, 212, 255, 0.06);
+  border: 1px solid rgba(0, 212, 255, 0.18); transition: all 0.2s;
+}
+.model-btn:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.5); background: rgba(0, 212, 255, 0.14); }
+.model-count {
+  min-width: 15px; padding: 0 4px; border-radius: 4px; text-align: center;
+  font-size: 10px; color: var(--secondary); background: rgba(0, 255, 136, 0.14);
+  border: 1px solid rgba(0, 255, 136, 0.3);
+}
 </style>

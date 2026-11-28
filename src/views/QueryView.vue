@@ -234,6 +234,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import AppHeader from '@/components/AppHeader.vue'
 import { mockData, mockApi } from '@/data/mockData'
+import { DATA_MODULES } from '@/constants/modules'
 
 const emit = defineEmits(['search-done'])
 
@@ -258,19 +259,6 @@ const filterExpanded = ref(false)
 const isResultView = computed(() =>
   props.resultTabs.some(t => t.id === props.activeTabId)
 )
-
-const icons = {
-  house: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>',
-  hotel: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V7l8-4v18"/><path d="M19 21V11l-6-4"/><path d="M9 9v.01"/><path d="M9 12v.01"/><path d="M9 15v.01"/><path d="M9 18v.01"/></svg>',
-  network: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><line x1="12" y1="8" x2="5" y2="16"/><line x1="12" y1="8" x2="19" y2="16"/></svg>',
-  passport: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"/><circle cx="12" cy="10" r="3"/><line x1="8" y1="16" x2="8" y2="16.01"/><line x1="16" y1="16" x2="16" y2="16.01"/></svg>',
-  route: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>',
-  group: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
-  pin: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
-  package: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="16.5" y1="9.4" x2="7.5" y2="4.21"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>',
-  car: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 16H9m10 0h3v-3.15a1 1 0 0 0-.84-.99L16 11l-2.7-3.6a1 1 0 0 0-.8-.4H5.24a2 2 0 0 0-1.8 1.1l-.8 1.63A6 6 0 0 0 2 12.42V16h2"/><circle cx="6.5" cy="16.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/></svg>'
-}
-function getIcon(icon) { return icons[icon] || icons.house }
 
 const platformLevels = [
   { id: 'ministry', name: '部级平台', desc: '全国数据汇聚', icon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>' },
@@ -354,17 +342,11 @@ const handleSearch = async () => {
     const result = await mockApi.query(searchKeyword.value)
     await new Promise(r => setTimeout(r, 100))
     const isDataset2 = result.data.datasetId === 2
-    const results = [
-      { title: '户籍信息', icon: 'house', data: isDataset2 ? mockData.household2.data : mockData.household.data },
-      { title: '住宿信息', icon: 'hotel', data: isDataset2 ? mockData.accommodation2.data : mockData.accommodation.data },
-      { title: '人员关系分析', icon: 'network', data: isDataset2 ? mockData.relations2.data : mockData.relations.data },
-      { title: '出入境信息', icon: 'passport', data: isDataset2 ? mockData.border2.data : mockData.border.data },
-      { title: '人员轨迹', icon: 'route', data: isDataset2 ? mockData.trajectory2.data : mockData.trajectory.data },
-      { title: '伴随分析', icon: 'group', data: isDataset2 ? mockData.companion2.data : mockData.companion.data },
-      { title: '落脚点分析', icon: 'pin', data: isDataset2 ? mockData.settlement2.data : mockData.settlement.data },
-      { title: '快递分析', icon: 'package', data: isDataset2 ? mockData.express2.data : mockData.express.data },
-      { title: '车辆轨迹', icon: 'car', data: isDataset2 ? mockData.vehicle2.data : mockData.vehicle.data }
-    ]
+    const results = DATA_MODULES.map((m) => ({
+      title: m.title,
+      icon: m.icon,
+      data: (isDataset2 ? mockData[`${m.key}2`] : mockData[m.key]).data
+    }))
     addHistory(results.length)
 
     // 通知父组件（TabLayout）创建新 Tab

@@ -1,0 +1,299 @@
+/**
+ * 模型直连适配层 —— OpenAI 兼容 / Anthropic 双协议
+ *
+ * 与 api/chat.js 的分工：
+ *   api/chat.js   → 自有后端网关（/api/v1/chat/completions），dataMode=remote 时使用
+ *   api/provider.js → 浏览器直连第三方模型服务（用户在「设置模型」里配置的 baseUrl + apiKey）
+ *
+ * 统一返回包，任何异常都不 throw：
+ *   { ok, content, reasoning, images, aborted, error, elapsed, url, provider }
+ *
+ * ⚠️ 浏览器直连受目标服务 CORS 策略限制；若被拦截，请把 baseUrl 指向自建的后端代理。
+ */
+import { PROVIDERS, ANTHROPIC_VERSION, completionUrl, parseHeaders } from '@/utils/modelStore'
+
+// ============ 消息转换 ============
+
+const imageDataUrl = (url) => /^data:image\//i.test(String(url || ''))
+
+function splitDataUrl(url) {
+  const m = /^data:([^;,]+)(?:;base64)?,(.*)$/is.exec(String(url || ''))
+  return m ? { mediaType: m[1], data: m[2] } : { mediaType: 'image/png', data: '' }
+}
+
+/** {role,content,images[]} → OpenAI messages */
+function toOpenAIMessages(list) {
+  const out = []
+  let system = ''
+  for (const m of list || []) {
+    if (!m || !m.role) continue
+    const imgs = (m.images || []).filter((it) => it?.url)
+    if (m.role === 'system') {
+      system += `${system ? '\n' : ''}${m.content || ''}`
+      continue
+    }
+    const role = m.role === 'assistant' ? 'assistant' : 'user'
+    if (!imgs.length) {
+      out.push({ role, content: String(m.content || '') })
+      continue
+    }
+    const parts = []
+    if (m.content) parts.push({ type: 'text', text: String(m.content) })
+    imgs.forEach((it) => parts.push({ type: 'image_url', image_url: { url: it.url } }))
+    out.push({ role, content: parts })
+  }
+  return { messages: out, system }
+}
+
+/** {role,content,images[]} → Anthropic messages（system 提升为顶层字段） */
+function toAnthropicMessages(list) {
+  const out = []
+  let system = ''
+  for (const m of list || []) {
+    if (!m || !m.role) continue
+    const imgs = (m.images || []).filter((it) => it?.url)
+    if (m.role === 'system') {
+      system += `${system ? '\n' : ''}${m.content || ''}`
+      continue
+    }
+    const role = m.role === 'assistant' ? 'assistant' : 'user'
+    if (!imgs.length) {
+      // Anthropic 不允许 assistant 消息为空
+      if (role === 'assistant' && !m.content) continue
+      out.push({ role, content: String(m.content || '') })
+      continue
+    }
+    const parts = []
+    if (m.content) parts.push({ type: 'text', text: String(m.content) })
+    imgs.forEach((it) => {
+      if (imageDataUrl(it.url)) {
+        const { mediaType, data } = splitDataUrl(it.url)
+        parts.push({ type: 'image', source: { type: 'base64', media_type: mediaType, data } })
+      } else {
+        parts.push({ type: 'image', source: { type: 'url', url: it.url } })
+      }
+    })
+    out.push({ role, content: parts })
+  }
+  return { messages: out, system }
+}
+
+// ============ 请求构造 ============
+
+function buildRequest(cfg, { messages, thinking, stream }) {
+  const provider = cfg.provider === 'anthropic' ? 'anthropic' : 'openai'
+  const maxTokens = Number(cfg.maxTokens) > 0 ? Number(cfg.maxTokens) : 2048
+  const temperature = Number.isFinite(Number(cfg.temperature)) ? Number(cfg.temperature) : 0.7
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(provider === 'anthropic'
+      ? {
+          'x-api-key': cfg.apiKey || '',
+          'anthropic-version': ANTHROPIC_VERSION,
+          // 官方要求：浏览器直连必须显式带此头，否则返回 403
+          'anthropic-dangerous-direct-browser-access': 'true'
+        }
+      : { Authorization: `Bearer ${cfg.apiKey || ''}` }),
+    ...parseHeaders(cfg.headers)
+  }
+
+  let body
+  if (provider === 'anthropic') {
+    const { messages: msgs, system } = toAnthropicMessages(messages)
+    body = { model: cfg.model, messages: msgs, max_tokens: maxTokens, stream }
+    if (system) body.system = system
+    const wantThink = !!cfg.thinking && thinking
+    if (wantThink) {
+      // thinking 模式下 Anthropic 强制 temperature=1，且 budget < max_tokens
+      body.thinking = { type: 'enabled', budget_tokens: Math.min(1024, Math.max(1, maxTokens - 1)) }
+      body.temperature = 1
+    } else {
+      body.temperature = temperature
+    }
+  } else {
+    const { messages: msgs } = toOpenAIMessages(messages)
+    body = { model: cfg.model, messages: msgs, stream, temperature, max_tokens: maxTokens }
+    // 思考链由模型自身决定（如 deepseek-reasoner），不额外传私有参数以免被严格网关拒绝
+  }
+  return { url: completionUrl(cfg), headers, body, provider }
+}
+
+// ============ 流式解析 ============
+
+async function readSse(resp, onPayload) {
+  const reader = resp.body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buf = ''
+  let got = false
+  const flush = (text) => {
+    for (const line of text.split('\n')) {
+      const l = line.trim()
+      if (!l || !l.startsWith('data:')) continue
+      const payload = l.slice(5).trim()
+      if (!payload || payload === '[DONE]') continue
+      let obj = null
+      try { obj = JSON.parse(payload) } catch (e) { continue }
+      if (obj) { got = true; onPayload(obj) }
+    }
+  }
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+    let i
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      flush(buf.slice(0, i))
+      buf = buf.slice(i + 2)
+    }
+  }
+  if (buf.trim()) flush(buf)
+  return got
+}
+
+/** OpenAI 增量帧 → 累加 */
+function applyOpenAIDelta(obj, acc) {
+  const choice = obj?.choices?.[0]
+  if (!choice) return
+  const delta = choice.delta || choice.message || {}
+  if (delta.reasoning_content) acc.reasoning += delta.reasoning_content
+  else if (delta.reasoning) acc.reasoning += delta.reasoning
+  if (delta.content) acc.content += delta.content
+}
+
+/** Anthropic 事件帧 → 累加 */
+function applyAnthropicDelta(obj, acc) {
+  const type = obj?.type
+  if (type === 'content_block_delta') {
+    const d = obj.delta || {}
+    if (d.type === 'thinking_delta' && d.thinking) acc.reasoning += d.thinking
+    else if (d.type === 'text_delta' && d.text) acc.content += d.text
+  } else if (type === 'message_delta' && obj.delta?.content) {
+    acc.content += obj.delta.content
+  }
+}
+
+/** 非流式 JSON → 完整内容 */
+function extractOnce(obj, provider) {
+  const acc = { content: '', reasoning: '' }
+  if (!obj || typeof obj !== 'object') return acc
+  if (provider === 'anthropic') {
+    const blocks = Array.isArray(obj.content) ? obj.content : []
+    blocks.forEach((b) => {
+      if (b?.type === 'text') acc.content += b.text || ''
+      if (b?.type === 'thinking') acc.reasoning += b.thinking || ''
+    })
+    if (!acc.content && typeof obj.content === 'string') acc.content = obj.content
+  } else {
+    const choice = obj?.choices?.[0]
+    const msg = choice?.message || choice?.delta || {}
+    acc.content = String(msg.content || '')
+    acc.reasoning = String(msg.reasoning_content || msg.reasoning || '')
+  }
+  return acc
+}
+
+function friendlyError(e, url, provider) {
+  const msg = String(e?.message || e || '未知错误')
+  if (e?.name === 'AbortError') return { aborted: true, error: '请求已取消' }
+  if (/failed to fetch|networkerror|load failed|cors/i.test(msg)) {
+    return {
+      error: `${url} 无法访问：可能是 ${provider === 'anthropic' ? 'Anthropic' : 'OpenAI'} 服务未开放浏览器跨域（CORS）、地址不可达或密钥被网关拦截。生产环境建议改走后端代理地址。`
+    }
+  }
+  return { error: `${url} 请求失败：${msg}` }
+}
+
+async function readErrorBody(resp) {
+  const text = await resp.text().catch(() => '')
+  let detail = text.slice(0, 300)
+  try {
+    const j = JSON.parse(text)
+    detail = j?.error?.message || j?.message || j?.error?.type || detail
+  } catch (e) { /* 保留原始文本 */ }
+  const hint = resp.status === 401 || resp.status === 403 ? '（密钥无效或未授权）'
+    : resp.status === 429 ? '（触发限流，稍后重试）'
+      : resp.status >= 500 ? '（服务端异常）' : ''
+  return `HTTP ${resp.status}${hint}：${detail}`
+}
+
+// ============ 对外入口 ============
+
+/**
+ * 调用一个已配置的模型
+ * @param {{cfg:Object, messages:Array, thinking?:boolean, stream?:boolean, signal?:AbortSignal,
+ *          onDelta?:Function, onReasoning?:Function}} params
+ */
+export async function callProvider({ cfg, messages, thinking = false, stream = true, signal, onDelta, onReasoning }) {
+  const started = Date.now()
+  const empty = { content: '', reasoning: '', images: [] }
+  if (!cfg) return { ok: false, ...empty, error: '未选择模型配置' }
+  if (!cfg.baseUrl) return { ok: false, ...empty, error: `模型「${cfg.name}」缺少接口地址` }
+  if (!cfg.apiKey) return { ok: false, ...empty, error: `模型「${cfg.name}」未填写 API Key` }
+
+  const { url, headers, body, provider } = buildRequest(cfg, { messages, thinking, stream })
+
+  try {
+    const resp = await fetch(url, {
+      method: 'POST', headers, body: JSON.stringify(body), signal
+    })
+    if (!resp.ok) {
+      return { ok: false, ...empty, error: await readErrorBody(resp), elapsed: Date.now() - started, url, provider }
+    }
+
+    const ctype = resp.headers.get('content-type') || ''
+    const isSse = stream && (ctype.includes('event-stream') || !!resp.body)
+
+    if (!isSse) {
+      const obj = await resp.json().catch(() => null)
+      const got = extractOnce(obj, provider)
+      return { ok: true, ...got, images: [], elapsed: Date.now() - started, url, provider }
+    }
+
+    const acc = { content: '', reasoning: '' }
+    const apply = provider === 'anthropic' ? applyAnthropicDelta : applyOpenAIDelta
+    const framed = await readSse(resp, (obj) => {
+      const before = { ...acc }
+      apply(obj, acc)
+      if (acc.reasoning !== before.reasoning) onReasoning?.(acc.reasoning.slice(before.reasoning.length), acc.reasoning)
+      if (acc.content !== before.content) onDelta?.(acc.content.slice(before.content.length), acc.content)
+    })
+
+    if (!framed) {
+      // 网关忽略了 stream 标记，直接回了 JSON
+      const obj = await resp.clone().json().catch(() => null)
+      const got = extractOnce(obj, provider)
+      if (got.content || got.reasoning) {
+        if (got.reasoning) onReasoning?.(got.reasoning, got.reasoning)
+        if (got.content) onDelta?.(got.content, got.content)
+        return { ok: true, ...got, images: [], elapsed: Date.now() - started, url, provider }
+      }
+      return { ok: false, ...empty, error: `${url} 返回了空响应（可能不是流式接口）`, elapsed: Date.now() - started, url, provider }
+    }
+
+    if (!acc.content && !acc.reasoning) {
+      return { ok: false, ...empty, error: `${url} 流式响应中没有内容，请检查模型标识是否正确`, elapsed: Date.now() - started, url, provider }
+    }
+    return { ok: true, ...acc, images: [], elapsed: Date.now() - started, url, provider }
+  } catch (e) {
+    const f = friendlyError(e, url, provider)
+    return { ok: !f.aborted && false, ...empty, aborted: !!f.aborted, error: f.error, elapsed: Date.now() - started, url, provider }
+  }
+}
+
+/** 连通性探测：发一条极短的非流式请求 */
+export async function probeProvider({ cfg, signal }) {
+  if (!cfg?.baseUrl) return { ok: false, error: '缺少接口地址' }
+  const started = Date.now()
+  const res = await callProvider({
+    cfg,
+    messages: [{ role: 'user', content: 'ping' }],
+    thinking: false,
+    stream: false,
+    signal
+  })
+  const content = (res.content || res.reasoning || '').slice(0, 60)
+  if (!res.ok) return { ok: false, error: res.error, elapsed: Date.now() - started }
+  return { ok: true, preview: content || '（空回复）', elapsed: Date.now() - started }
+}
+
+export { PROVIDERS }

@@ -1,0 +1,631 @@
+/**
+ * 聊天助手状态门面（模块级单例）
+ *
+ * 项目未使用 Pinia，这里用「模块作用域的 reactive 单例 + 导出门面函数」实现跨组件共享，
+ * 视图只调用门面方法，不直接触碰 IndexedDB 与 API 层。
+ *
+ * 数据源分流（settings.dataMode）：
+ *   local  → utils/chatStore.js（IndexedDB 模拟入库，测试环境默认）
+ *   remote → api/chat.js 的 requestXxx（后端就绪后填写 chatApiUrl 即可切换）
+ *
+ * 流式约定：
+ *   发送后立即插入一条 status:'streaming' 的 assistant 占位消息，
+ *   onReasoning / onDelta 只改内存对象（正文以纯文本渲染，避免逐 token 跑 markdown），
+ *   结束（done / aborted / error）后再整体落库。
+ */
+import { reactive, computed } from 'vue'
+import {
+  loadSessions as idbLoadSessions,
+  saveSessions as idbSaveSessions,
+  loadMessages as idbLoadMessages,
+  saveMessages as idbSaveMessages,
+  clearMessages as idbClearMessages,
+  removeSessionBucket,
+  loadSettings,
+  saveSettings,
+  createSessionRecord,
+  createMessageRecord,
+  deriveTitle,
+  derivePreview
+} from '@/utils/chatStore'
+import {
+  requestListSessions,
+  requestCreateSession,
+  requestUpdateSession,
+  requestDeleteSession,
+  requestListMessages,
+  requestChatCompletion,
+  streamChatCompletion,
+  mockListSessions,
+  mockListMessages,
+  mockStreamReply,
+  DEFAULT_CHAT_API_URL
+} from '@/api/chat'
+import {
+  findAgent,
+  mockAgents,
+  registerAgents,
+  requestCreateAgentSession,
+  requestHubAgents,
+  requestListAgents,
+  DEFAULT_HUB_API_URL
+} from '@/api/agent'
+import { callProvider } from '@/api/provider'
+import { useModelStore } from './useModelStore'
+import { groupSessionsByTime } from '@/utils/timeGroup'
+
+/** 送给模型的历史消息条数上限（含本轮 user） */
+const CONTEXT_LIMIT = 20
+
+const state = reactive({
+  ready: false,
+  loading: false,
+  saving: false,
+  error: '',
+  sessions: [],
+  activeId: '',
+  messages: [],
+  messagesLoading: false,
+  hasMore: false,
+  sending: false,
+  streamingId: '',
+  // 智能体候选（输入框「智能体」按钮与「/」快捷选择共用，按需加载并缓存）
+  agents: [],
+  /** 业务智能体拉取失败的原因；内置智能体不受影响 */
+  agentsError: '',
+  settings: {
+    dataMode: 'local',
+    chatApiUrl: '',
+    agentApiUrl: '',
+    hubApiUrl: '',
+    thinkingDefault: true,
+    model: 'local-demo',
+    modelId: ''
+  }
+})
+
+let abortCtrl = null
+let initPromise = null
+
+// ============ 派生 ============
+
+const activeSession = computed(() => state.sessions.find((s) => s.id === state.activeId) || null)
+const activeAgent = computed(() => (activeSession.value?.agentId ? findAgent(activeSession.value.agentId) : null))
+const groupedSessions = computed(() => groupSessionsByTime(state.sessions, Date.now()))
+const isRemote = computed(() => state.settings.dataMode === 'remote')
+const chatApiUrl = computed(() => state.settings.chatApiUrl || DEFAULT_CHAT_API_URL)
+
+// ---- 模型配置（与 AppHeader 的「设置模型」面板共享同一份单例）----
+const { currentModel, usableModels, setActiveModel, ensureModels, modelState } = useModelStore()
+
+/** 聊天框下拉的选中值：以模型单例为唯一真源，避免停用/删除后与 settings 镜像不一致 */
+const activeModelId = computed(() => modelState.activeId)
+
+/** 聊天框的模型候选：内置模式 + 全部已启用的自定义模型 */
+const modelChoices = computed(() => [
+  {
+    value: '',
+    label: state.settings.dataMode === 'remote' ? '后端网关默认模型' : '本地演示模型'
+  },
+  ...usableModels.value.map((m) => ({
+    value: m.id,
+    label: `${m.name}${m.apiKey ? '' : '（未填密钥）'}`,
+    provider: m.provider,
+    ready: !!m.apiKey
+  }))
+])
+
+/** 选中自定义模型后即直连第三方，不再走 local/remote 分支 */
+const directModel = computed(() => currentModel.value)
+
+// ============ 初始化 ============
+
+/** 幂等：多处 await 同一个初始化过程 */
+export function initChat() {
+  if (initPromise) return initPromise
+  initPromise = (async () => {
+    state.loading = true
+    state.error = ''
+    try {
+      const [settings] = await Promise.all([loadSettings(), ensureModels()])
+      state.settings = settings
+      let sessions = await idbLoadSessions()
+      // 首次进入本地模式：灌入演示会话，便于直接观察「按时间分组」效果
+      if (!sessions.length && state.settings.dataMode !== 'remote') {
+        sessions = mockListSessions()
+        await idbSaveSessions(sessions)
+        await Promise.all(sessions.slice(0, 2).map((s) => idbSaveMessages(s.id, mockListMessages(s.id))))
+        const seeded = await idbLoadSessions()
+        sessions = seeded.length ? seeded : sessions
+      }
+      state.sessions = sessions
+      if (!state.activeId || !sessions.some((s) => s.id === state.activeId)) {
+        state.activeId = sessions[0]?.id || ''
+      }
+      if (state.activeId) await refreshMessages(state.activeId)
+    } catch (e) {
+      console.warn('[useChatStore] 初始化失败:', e)
+      state.error = `初始化失败：${e?.message || e}`
+    } finally {
+      state.loading = false
+      state.ready = true
+    }
+  })()
+  return initPromise
+}
+
+// ============ 设置 ============
+
+export async function updateSettings(patch) {
+  state.settings = await saveSettings(patch)
+  return state.settings
+}
+
+/** 切换数据源模式；切到 remote 会尝试真实拉取，失败则回退并提示 */
+export async function switchDataMode(dataMode, extra = {}) {
+  const next = await updateSettings({ dataMode, ...extra })
+  await reloadSessions()
+  return next
+}
+
+/** 切换聊天框使用的模型；'' = 回到内置演示 / 后端网关默认模型 */
+export async function chooseModel(modelId) {
+  const next = await setActiveModel(modelId)
+  state.settings = { ...state.settings, modelId: next }
+  return next
+}
+
+// ============ 会话 ============
+
+async function persistSessions() {
+  state.saving = true
+  try {
+    await idbSaveSessions(state.sessions)
+  } finally {
+    state.saving = false
+  }
+}
+
+function touchSession(session, preview) {
+  if (!session) return
+  session.updatedAt = Date.now()
+  session.messageCount = state.messages.length
+  if (preview !== undefined) session.lastPreview = preview
+  state.sessions.sort((a, b) => (a.pinned === b.pinned ? b.updatedAt - a.updatedAt : a.pinned ? -1 : 1))
+}
+
+/** 重新拉取会话列表 */
+export async function reloadSessions() {
+  state.loading = true
+  state.error = ''
+  try {
+    if (isRemote.value) {
+      const res = await requestListSessions({ apiUrl: chatApiUrl.value })
+      if (!res.ok) {
+        state.error = res.error
+        state.sessions = await idbLoadSessions()
+      } else {
+        state.sessions = res.sessions
+      }
+    } else {
+      state.sessions = await idbLoadSessions()
+    }
+    if (!state.activeId || !state.sessions.some((s) => s.id === state.activeId)) {
+      state.activeId = state.sessions[0]?.id || ''
+      await refreshMessages(state.activeId)
+    }
+  } finally {
+    state.loading = false
+  }
+}
+
+/** 新建会话（agentId 传入时与智能体页联动） */
+export async function createSession({ title = '', agentId = null } = {}) {
+  stopStreaming()
+  let session = null
+  if (isRemote.value) {
+    const res = await requestCreateSession({ apiUrl: chatApiUrl.value, title, agentId, model: state.settings.model })
+    if (res.ok) {
+      session = res.session
+    } else {
+      state.error = res.error
+      session = createSessionRecord({ title: title || '新会话', agentId, model: state.settings.model })
+    }
+  } else {
+    session = createSessionRecord({ title: title || '新会话', agentId, model: state.settings.model })
+  }
+  if (!title && agentId) {
+    const agent = findAgent(agentId)
+    if (agent) session.title = `${agent.name} · 新会话`
+  }
+  state.sessions.unshift(session)
+  await persistSessions()
+  await selectSession(session.id)
+  return session
+}
+
+/** 选中会话并加载消息 */
+export async function selectSession(sessionId) {
+  if (!sessionId || state.sending) return
+  state.activeId = sessionId
+  await refreshMessages(sessionId)
+}
+
+async function refreshMessages(sessionId) {
+  if (!sessionId) {
+    state.messages = []
+    state.hasMore = false
+    return
+  }
+  state.messagesLoading = true
+  try {
+    if (isRemote.value) {
+      const res = await requestListMessages({ apiUrl: chatApiUrl.value, sessionId, pageSize: CONTEXT_LIMIT * 2 })
+      if (res.ok && res.messages.length) {
+        state.messages = res.messages
+        state.hasMore = !!res.hasMore
+        return
+      }
+      if (res.error) state.error = res.error
+    }
+    const local = await idbLoadMessages(sessionId)
+    // 只读真实入库内容；演示数据已在 initChat 时落库，
+    // 此处不可回落 mock，否则新建的空会话会被塞入示例消息
+    state.messages = local
+    state.hasMore = false
+  } finally {
+    state.messagesLoading = false
+  }
+}
+
+/** 上拉加载更早消息 */
+export async function loadMoreMessages() {
+  if (!state.activeId || !state.hasMore) return
+  const oldest = state.messages[0]?.createdAt || Date.now()
+  const res = await requestListMessages({
+    apiUrl: chatApiUrl.value, sessionId: state.activeId, page: 2, before: oldest
+  })
+  if (res.ok) {
+    const exist = new Set(state.messages.map((m) => m.id))
+    state.messages = [...res.messages.filter((m) => !exist.has(m.id)), ...state.messages]
+    state.hasMore = !!res.hasMore
+  } else {
+    state.error = res.error
+    state.hasMore = false
+  }
+}
+
+/** 重命名 */
+export async function renameSession(sessionId, title) {
+  const session = state.sessions.find((s) => s.id === sessionId)
+  if (!session) return false
+  const name = String(title || '').trim() || session.title
+  session.title = name.slice(0, 40)
+  if (isRemote.value) {
+    const res = await requestUpdateSession({ apiUrl: chatApiUrl.value, sessionId, payload: { title: session.title } })
+    if (!res.ok) state.error = res.error
+  }
+  await persistSessions()
+  return true
+}
+
+/** 置顶 / 取消置顶 */
+export async function togglePin(sessionId) {
+  const session = state.sessions.find((s) => s.id === sessionId)
+  if (!session) return false
+  session.pinned = !session.pinned
+  if (isRemote.value) {
+    const res = await requestUpdateSession({ apiUrl: chatApiUrl.value, sessionId, payload: { pinned: session.pinned } })
+    if (!res.ok) state.error = res.error
+  }
+  await persistSessions()
+  return true
+}
+
+/** 删除会话（连带消息桶） */
+export async function deleteSession(sessionId) {
+  if (!sessionId) return false
+  stopStreaming()
+  if (isRemote.value) {
+    const res = await requestDeleteSession({ apiUrl: chatApiUrl.value, sessionId })
+    if (!res.ok) state.error = res.error
+  }
+  await removeSessionBucket(sessionId)
+  state.sessions = state.sessions.filter((s) => s.id !== sessionId)
+  await persistSessions()
+  if (state.activeId === sessionId) {
+    state.activeId = state.sessions[0]?.id || ''
+    await refreshMessages(state.activeId)
+  }
+  return true
+}
+
+/** 清空当前会话消息（保留会话头） */
+export async function clearSessionMessages(sessionId = state.activeId) {
+  if (!sessionId) return false
+  stopStreaming()
+  await idbClearMessages(sessionId)
+  state.messages = []
+  const session = state.sessions.find((s) => s.id === sessionId)
+  if (session) {
+    session.messageCount = 0
+    session.lastPreview = ''
+    await persistSessions()
+  }
+  return true
+}
+
+/**
+ * 加载智能体候选列表（输入框「智能体」按钮 / 「/」快捷选择用）
+ *
+ * 分两组：
+ *   内置智能体 —— 恒取本地定义（报告 / 写作 / 质检），远程模式下若配置了 agentApiUrl 则以其为准；
+ *   业务智能体 —— 中枢管理系统「智能体管理」下发，失败只记 agentsError，不影响内置组。
+ * 结果缓存，重复调用不请求（中枢 listPage 每次会触发远程同步，响应偏慢）。
+ */
+export async function ensureAgents(force = false) {
+  if (state.agents.length && !force) return state.agents
+  const remote = isRemote.value && state.settings.agentApiUrl
+  const res = await requestListAgents({ apiUrl: remote ? state.settings.agentApiUrl : undefined })
+  const builtin = (res.ok && res.agents.length ? res.agents : mockAgents()).map((a) => ({
+    ...a,
+    source: a.source || 'builtin'
+  }))
+  const hub = await loadHubAgents()
+  state.agents = [...builtin, ...hub]
+  registerAgents(state.agents)
+  return state.agents
+}
+
+/** 拉取中枢业务智能体；任何失败只写 agentsError 并返回空数组 */
+async function loadHubAgents() {
+  state.agentsError = ''
+  const res = await requestHubAgents({ apiUrl: state.settings.hubApiUrl || DEFAULT_HUB_API_URL })
+  if (!res.ok) {
+    state.agentsError = `业务智能体加载失败：${briefError(res.error)}`
+    return []
+  }
+  if (!res.agents.length) state.agentsError = '中枢「智能体管理」暂无可用的业务智能体'
+  return res.agents
+}
+
+/** 中枢异常信息常夹带 HTML 错误页，面板里只保留一行可读文案 */
+function briefError(msg) {
+  const plain = String(msg || '未知错误').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+  return plain.length > 80 ? `${plain.slice(0, 80)}…` : plain
+}
+
+/**
+ * 打开某个智能体的会话（智能体页「开始对话」入口 / 输入框切换智能体）
+ * 已存在该智能体的会话则直接复用，否则新建并注入 agentId。
+ * 中枢业务智能体没有「按智能体建会话」接口，一律在本地建会话 + 注入角色说明。
+ */
+export async function openAgentSession(agentId) {
+  if (!agentId) return null
+  const exist = state.sessions.find((s) => s.agentId === agentId)
+  if (exist) {
+    await selectSession(exist.id)
+    return exist
+  }
+  const agent = findAgent(agentId)
+  const title = agent ? `${agent.name} · 新会话` : ''
+  if (isRemote.value && agent?.source !== 'hub') {
+    const res = await requestCreateAgentSession({
+      apiUrl: state.settings.agentApiUrl, agentId, title
+    })
+    if (res.ok) {
+      state.sessions.unshift(res.session)
+      await persistSessions()
+      await selectSession(res.session.id)
+      return res.session
+    }
+    state.error = res.error
+  }
+  return createSession({ agentId, title })
+}
+
+// ============ 对话 ============
+
+/** 组装送给模型的上下文 */
+function buildContext() {
+  const history = state.messages
+    .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.status !== 'streaming' && (m.content || m.images?.length))
+    .slice(-CONTEXT_LIMIT)
+    .map((m) => ({ role: m.role, content: m.content, images: m.images }))
+  const agent = activeAgent.value
+  const system = agent?.systemPrompt
+    ? [{ role: 'system', content: agent.systemPrompt }]
+    : []
+  return [...system, ...history]
+}
+
+/**
+ * 发送一条消息
+ * @param {{text:string, images?:Array, thinking?:boolean}} payload
+ */
+export async function sendMessage({ text = '', images = [], thinking = state.settings.thinkingDefault } = {}) {
+  const content = String(text).trim()
+  if (state.sending) return { ok: false, error: '正在生成中，请先停止' }
+  if (!content && !images.length) return { ok: false, error: '消息为空' }
+
+  state.error = ''
+  const sessionId = state.activeId || (await createSession({})).id
+  if (!state.activeId) await selectSession(sessionId)
+
+  const userMsg = createMessageRecord({
+    sessionId, role: 'user', content, images, status: 'done'
+  })
+  state.messages.push(userMsg)
+  const session = state.sessions.find((s) => s.id === sessionId)
+  if (session) {
+    if (session.title === '新会话' || session.title.endsWith('· 新会话')) {
+      session.title = session.agentId && session.title.endsWith('· 新会话')
+        ? `${findAgent(session.agentId)?.name || '智能体'} · ${deriveTitle(content)}`
+        : deriveTitle(content)
+    }
+  }
+
+  // 已选用自定义模型 → 记录真实模型名，否则沿用设置里的内置标识
+  const cfg = currentModel.value
+  const modelTag = cfg ? `${cfg.name} · ${cfg.model}` : state.settings.model
+  const draftSeed = createMessageRecord({
+    sessionId, role: 'assistant', content: '', reasoning: '', status: 'streaming',
+    model: modelTag
+  })
+  state.messages.push(draftSeed)
+  // 必须取回响应式代理再改写：直接改 push 进去的原始对象不会触发视图更新
+  const draft = state.messages[state.messages.length - 1]
+  // 锁定本次会话的消息桶引用：用户在流式途中切会话时，
+  // state.messages 会被整体替换，落库必须写回原来那个桶
+  const bucket = state.messages
+  state.streamingId = draft.id
+  state.sending = true
+
+  abortCtrl = new AbortController()
+  const signal = abortCtrl.signal
+  const startedAt = Date.now()
+  const context = buildContext()
+
+  /** 流式回调：只改内存，不做持久化 */
+  const onReasoning = (_chunk, full) => { draft.reasoning = full }
+  const onDelta = (_chunk, full) => { draft.content = full }
+
+  try {
+    if (cfg && !cfg.apiKey) {
+      // 缺密钥直接短路，避免无意义的跨域请求
+      draft.status = 'error'
+      draft.error = `「${cfg.name}」尚未填写 API Key，请在右上角「设置模型」中补全后再发送。`
+      state.error = draft.error
+    } else if (cfg) {
+      // 直连用户配置的模型端点（OpenAI 兼容 / Anthropic）
+      const res = await callProvider({
+        cfg, messages: context, thinking, signal, onDelta, onReasoning
+      })
+      if (res.aborted) draft.status = 'aborted'
+      else if (!res.ok) {
+        draft.status = 'error'
+        draft.error = res.error
+        state.error = res.error
+      } else if (res.images?.length) {
+        draft.images = res.images
+      }
+    } else if (isRemote.value) {
+      const res = await streamChatCompletion({
+        apiUrl: chatApiUrl.value, sessionId, messages: context,
+        model: state.settings.model, thinking, signal, onDelta, onReasoning
+      })
+      if (!res.ok && !res.aborted) {
+        // 流式不可用时退化为一次性补全
+        const once = await requestChatCompletion({
+          apiUrl: chatApiUrl.value, sessionId, messages: context,
+          model: state.settings.model, thinking, signal
+        })
+        if (once.ok) {
+          draft.content = once.message.content
+          draft.reasoning = once.message.reasoning
+          draft.images = once.message.images
+        } else {
+          draft.status = 'error'
+          draft.error = once.error || res.error
+          state.error = draft.error
+        }
+      } else if (res.aborted) {
+        draft.status = 'aborted'
+      }
+    } else {
+      const res = await mockStreamReply({
+        question: content, thinking, signal, onDelta, onReasoning
+      })
+      if (res.aborted) draft.status = 'aborted'
+      else if (!res.ok) {
+        draft.status = 'error'
+        draft.error = res.error
+        state.error = res.error
+      }
+    }
+  } catch (e) {
+    draft.status = 'error'
+    draft.error = e?.message || String(e)
+    state.error = draft.error
+    console.warn('[useChatStore] 生成失败:', e)
+  } finally {
+    if (draft.status === 'streaming') draft.status = draft.content ? 'done' : 'error'
+    draft.durationMs = Date.now() - startedAt
+    draft.createdAt = draft.createdAt || startedAt
+    state.sending = false
+    state.streamingId = ''
+    abortCtrl = null
+    const preview = derivePreview(draft) || derivePreview(userMsg)
+    touchSession(state.sessions.find((s) => s.id === sessionId), preview)
+    await persistSessions()
+    await idbSaveMessages(sessionId, bucket)
+  }
+
+  return { ok: draft.status === 'done', message: draft, error: draft.error }
+}
+
+/** 停止生成（保留已产出的半截内容并落库） */
+export function stopStreaming() {
+  if (abortCtrl) {
+    abortCtrl.abort()
+    abortCtrl = null
+  }
+  if (state.streamingId) {
+    const draft = state.messages.find((m) => m.id === state.streamingId)
+    if (draft && draft.status === 'streaming') draft.status = 'aborted'
+    state.streamingId = ''
+    state.sending = false
+  }
+}
+
+/** 重新生成最后一条 assistant 回复 */
+export async function regenerateLast({ thinking = state.settings.thinkingDefault } = {}) {
+  if (state.sending) return { ok: false, error: '正在生成中' }
+  let lastUserIdx = -1
+  for (let i = state.messages.length - 1; i >= 0; i--) {
+    if (state.messages[i].role === 'user') { lastUserIdx = i; break }
+  }
+  if (lastUserIdx === -1) return { ok: false, error: '没有可重答的用户消息' }
+  const lastUser = state.messages[lastUserIdx]
+  state.messages = state.messages.slice(0, lastUserIdx)
+  return sendMessage({ text: lastUser.content, images: lastUser.images, thinking })
+}
+
+export { state }
+
+/**
+ * 供组件按需使用的门面。
+ * 单例：任意组件调用 useChatStore() 拿到的都是同一份 state。
+ */
+export function useChatStore() {
+  return {
+    state,
+    activeSession,
+    activeAgent,
+    groupedSessions,
+    isRemote,
+    chatApiUrl,
+    modelChoices,
+    activeModelId,
+    directModel,
+    chooseModel,
+    initChat,
+    updateSettings,
+    switchDataMode,
+    reloadSessions,
+    createSession,
+    selectSession,
+    renameSession,
+    togglePin,
+    deleteSession,
+    clearSessionMessages,
+    loadMoreMessages,
+    ensureAgents,
+    sendMessage,
+    stopStreaming,
+    regenerateLast,
+    openAgentSession
+  }
+}
+
+export default useChatStore

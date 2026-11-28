@@ -22,6 +22,20 @@ const routes = [
     meta: { title: '人员轨迹' }
   },
   {
+    // 聊天助手：左侧会话管理 + 右侧会话框
+    path: '/chat',
+    name: 'Chat',
+    component: () => import('@/views/ChatView.vue'),
+    meta: { title: '聊天助手' }
+  },
+  {
+    // 智能体：卡片列表 + 对话入口
+    path: '/agent',
+    name: 'Agent',
+    component: () => import('@/views/AgentView.vue'),
+    meta: { title: '智能体' }
+  },
+  {
     path: '/',
     redirect: '/query'
   }

@@ -1,0 +1,182 @@
+/**
+ * 聊天数据的 IndexedDB 读写层（测试环境「入库」实现）
+ *
+ * 复用 utils/idb.js 的单一 kv store，仅通过 key 前缀做命名空间隔离，
+ * 因此不需要升级库版本，也不影响「一人一档」已有缓存。
+ *
+ * ⚠️ 本文件严禁调用 idbClear() —— 那会连带清空 archive 模块的全部缓存。
+ *
+ * key 规划：
+ *   chat:sessions          → Session[]      会话头有序列表（左栏唯一数据源）
+ *   chat:msgs:<sessionId>  → Message[]      该会话的消息桶
+ *   chat:settings          → Settings       数据源模式 / API 地址 / 默认开关 / 当前模型
+ *   chat:models            → ModelConfig[]  自定义模型配置（见 utils/modelStore.js）
+ */
+import { idbGet, idbSet, idbDel, idbKeys } from './idb'
+
+export const CHAT_KEY_PREFIX = 'chat:'
+export const CHAT_KEYS = {
+  sessions: 'chat:sessions',
+  settings: 'chat:settings',
+  models: 'chat:models',
+  msgs: (sessionId) => `chat:msgs:${sessionId}`
+}
+
+export const DEFAULT_SETTINGS = {
+  /** 'local' = IndexedDB 模拟入库；'remote' = 走 requestXxx 真实接口 */
+  dataMode: 'local',
+  chatApiUrl: '',
+  agentApiUrl: '',
+  /** 中枢管理系统地址（业务智能体来源），默认走 vite dev proxy 的 /hub-api */
+  hubApiUrl: '',
+  thinkingDefault: true,
+  model: 'local-demo',
+  /** 当前选中的自定义模型 ID；空串 = 使用内置演示 / 后端接口默认模型 */
+  modelId: ''
+}
+
+let idSeq = 0
+
+/** 生成稳定可读的本地 ID（后端就绪后由服务端返回真实 ID 覆盖） */
+export function newId(prefix = 'id') {
+  idSeq += 1
+  return `${prefix}_${Date.now().toString(36)}_${idSeq.toString(36)}${Math.random().toString(36).slice(2, 6)}`
+}
+
+// ============ 会话头 ============
+
+export async function loadSessions() {
+  const list = await idbGet(CHAT_KEYS.sessions)
+  return Array.isArray(list) ? list : []
+}
+
+export async function saveSessions(list) {
+  const arr = Array.isArray(list) ? list : []
+  // 落库统一按更新时间降序，读取即可直接渲染
+  const sorted = [...arr].sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))
+  return idbSet(CHAT_KEYS.sessions, sorted)
+}
+
+export async function findSession(sessionId) {
+  const list = await loadSessions()
+  return list.find((s) => s.id === sessionId) || null
+}
+
+// ============ 消息桶 ============
+
+export async function loadMessages(sessionId) {
+  if (!sessionId) return []
+  const list = await idbGet(CHAT_KEYS.msgs(sessionId))
+  return Array.isArray(list) ? list : []
+}
+
+export async function saveMessages(sessionId, messages) {
+  if (!sessionId) return false
+  return idbSet(CHAT_KEYS.msgs(sessionId), Array.isArray(messages) ? messages : [])
+}
+
+export async function clearMessages(sessionId) {
+  if (!sessionId) return false
+  return idbDel(CHAT_KEYS.msgs(sessionId))
+}
+
+/** 删除会话：同时清掉会话头与消息桶 */
+export async function removeSessionBucket(sessionId) {
+  if (!sessionId) return false
+  await idbDel(CHAT_KEYS.msgs(sessionId))
+  const list = await loadSessions()
+  return saveSessions(list.filter((s) => s.id !== sessionId))
+}
+
+/** 列出所有消息桶 key（仅用于导出全部 / 孤儿清理，不在主渲染路径调用） */
+export async function listMessageBuckets() {
+  const keys = await idbKeys()
+  return keys.filter((k) => typeof k === 'string' && k.startsWith('chat:msgs:'))
+}
+
+/** 清理没有对应会话头的孤儿消息桶 */
+export async function gcOrphanBuckets() {
+  const [sessions, buckets] = await Promise.all([loadSessions(), listMessageBuckets()])
+  const alive = new Set(sessions.map((s) => `chat:msgs:${s.id}`))
+  const orphans = buckets.filter((k) => !alive.has(k))
+  await Promise.all(orphans.map((k) => idbDel(k)))
+  return orphans.length
+}
+
+// ============ 设置 ============
+
+export async function loadSettings() {
+  const saved = await idbGet(CHAT_KEYS.settings)
+  return { ...DEFAULT_SETTINGS, ...(saved && typeof saved === 'object' ? saved : {}) }
+}
+
+export async function saveSettings(patch) {
+  const cur = await loadSettings()
+  const next = { ...cur, ...(patch && typeof patch === 'object' ? patch : {}) }
+  const ok = await idbSet(CHAT_KEYS.settings, next)
+  // 与 archive 的 archive_api_url 保持同一心智，便于跨页面读取
+  try {
+    if (next.chatApiUrl) localStorage.setItem('chat_api_url', next.chatApiUrl)
+    if (next.agentApiUrl) localStorage.setItem('agent_api_url', next.agentApiUrl)
+  } catch (e) {
+    console.warn('[chatStore] 写入 localStorage 失败:', e)
+  }
+  return ok ? next : cur
+}
+
+// ============ 实体工厂 ============
+
+/**
+ * 新建会话头
+ * @param {{title?:string, agentId?:string|null, model?:string, pinned?:boolean}} seed
+ */
+export function createSessionRecord(seed = {}) {
+  const now = Date.now()
+  return {
+    id: seed.id || newId('sess'),
+    title: seed.title || '新会话',
+    agentId: seed.agentId ?? null,
+    model: seed.model || DEFAULT_SETTINGS.model,
+    pinned: !!seed.pinned,
+    createdAt: seed.createdAt || now,
+    updatedAt: seed.updatedAt || now,
+    messageCount: seed.messageCount || 0,
+    lastPreview: seed.lastPreview || ''
+  }
+}
+
+/**
+ * 新建消息
+ * @param {{sessionId:string, role:string, content?:string}} seed
+ */
+export function createMessageRecord(seed = {}) {
+  return {
+    id: seed.id || newId('msg'),
+    sessionId: seed.sessionId,
+    role: seed.role || 'user',
+    content: seed.content || '',
+    reasoning: seed.reasoning || '',
+    images: Array.isArray(seed.images) ? seed.images : [],
+    status: seed.status || 'done',
+    createdAt: seed.createdAt || Date.now(),
+    durationMs: seed.durationMs ?? null,
+    model: seed.model || '',
+    error: seed.error || ''
+  }
+}
+
+/** 从首条用户消息自动生成会话标题 */
+export function deriveTitle(text) {
+  const s = String(text || '').replace(/[#*`>_\-]/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!s) return '新会话'
+  return s.length > 20 ? s.slice(0, 20) + '…' : s
+}
+
+/** 消息 → 列表摘要 */
+export function derivePreview(message) {
+  if (!message) return ''
+  const imgs = Array.isArray(message.images) ? message.images.length : 0
+  const text = String(message.content || '').replace(/\s+/g, ' ').trim()
+  if (text) return text.slice(0, 40)
+  return imgs ? `[${imgs} 张图片]` : ''
+}

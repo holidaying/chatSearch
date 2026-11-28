@@ -47,7 +47,8 @@
 
 ### 页面 2: 融合查询页 (Integrated Query)
 - **顶部导航栏**: Logo + 系统名称 + 用户信息 + 退出
-- **模块菜单**: 常驻两个入口 —— 融合查询（`/query`）、一人一档（`/archive`）
+  - 用户名下方提供「设置模型」入口（带已启用模型数量徽标），打开全局模型配置面板
+- **模块菜单**: 常驻四个入口 —— 融合查询（`/query`）、人员轨迹（`/archive`）、聊天助手（`/chat`）、智能体（`/agent`）
 - **左侧面板**: 输入查询区
   - 输入框（带图标）
   - 系统选择（多选：云搜、视综、综合）
@@ -66,7 +67,7 @@
   - 落脚点分析卡
   - 快递分析卡
   - 车辆轨迹卡
-- **底部工具栏**: 已选信息摘要 + 生成报告按钮
+- **结果层**: `ResultsView` 以 CSS 叠在查询页之上（非路由切换），展示九模块结果卡片 + 已选数据源摘要 + `AI智能分析报告` 段落
 
 ### 页面 4: 一人一档页 (Person Archive)
 - **顶部导航栏**: 复用 `AppHeader`（模块菜单高亮「一人一档」）
@@ -90,11 +91,32 @@
   - 筛选：区域下拉 / 人员下拉 / 关键词
   - 批量导出：XLSX + CSV（带 BOM）
 
-### 页面 3: AI 报告页 (AI Report)
-- 全屏展示报告内容
-- 左侧报告目录
-- 右侧报告正文（Markdown 渲染）
-- 顶部工具栏：导出/打印/返回
+### 页面 3: AI 报告页 (AI Report) —— 设计意图，当前无独立路由
+- 实际实现：已选信息的 AI 分析结论在「融合查询」结果层内以 `AI智能分析报告` 段落呈现（`ResultsView.vue`），不再有独立报告页
+- 以下为原始设计（保留备查）：全屏报告 + 左侧报告目录 + 右侧 Markdown 正文 + 顶部导出/打印/返回
+
+### 页面 5: 聊天助手 (Chat Assistant)
+- **左侧会话管理**: 新建 / 搜索 / 按时间分组（置顶 → 今天 → 昨天 → 近 7 天 → 近 30 天 → 更早）/ 重命名 / 置顶 / 删除（二次确认）
+- **右侧会话框**: 气泡列表 + 输入区
+  - 思考模式：推理段折叠面板，展示思考耗时，流式期间自动展开、结束自动收起
+  - Markdown 渲染：`marked` + DOMPurify 消毒 + highlight.js 代码高亮，代码块带复制
+  - 图片预览：附件缩略图 → 灯箱（键盘切换、缩放、下载）
+  - 下载导出：整会话 Markdown / Excel / CSV，单条消息 TXT，代码块复制
+  - 流式生成：预留 SSE（`fetch` + ReadableStream），本地模式用打字机模拟，可随时停止并保留半截内容
+- **数据入库**: 本地模式写 IndexedDB（`chat:` key 前缀），后端接口模式按 REST 契约直连，失败自动降级读本地缓存
+- **模型配置**（右上角「设置模型」面板，全站共享同一份单例）
+  - 协议：`OpenAI 兼容`（`POST {baseUrl}/chat/completions` + `Authorization: Bearer`）与 `Anthropic`（`POST {baseUrl}/messages` + `x-api-key` + `anthropic-version` + 浏览器直连头）
+  - 预置模板：DeepSeek Chat / DeepSeek Reasoner / 通义千问 Plus / Claude 3.7 Sonnet（首次进入自动播种，API Key 留空）
+  - 自定义增删改查：名称 / 协议 / baseUrl / API Key / model / temperature / maxTokens / 附加请求头 / 启用 / 支持思考 / 支持识图；编辑前有校验，删除需二次确认
+  - 连通性测试：面板内「测试」按钮发起非流式 `ping`，回显耗时与错误原因（401/403 密钥无效、429 限流、5xx、CORS 等）
+  - 存储：IndexedDB `chat:models`；选中项镜像持久化到 `chat:settings.modelId`，刷新后保持
+  - 风险与约束：API Key 明文存于当前浏览器；浏览器直连第三方端点受 CORS 限制，正式环境建议改填自建后端代理地址
+- **聊天框选择模型**: 输入区「模型」下拉列出内置模式 + 全部已启用模型，未填密钥的模型标注「（未填密钥）」并显示「缺密钥」徽标；选中后下一条消息起直连该模型（缺密钥直接短路报错）；停用/删除当前模型自动回落内置模式
+
+### 页面 6: 智能体 (Agent)
+- 智能体卡片列表：图标 / 名称 / 分类 / 描述 / 标签 / 能力徽标 / 预设问题数
+- 搜索 + 分类筛选
+- 点击进入与该智能体的会话（`/chat?agent=<id>`），复用已有会话或新建，注入 systemPrompt 与预设问题
 
 ## 4. Features & Interactions
 
@@ -115,7 +137,7 @@
 - 结果卡片：点击选中（边框高亮 + 打勾），可多选
 - 生成报告：收集所有已选卡片的标题 + 内容
 
-### 知识图谱
+### 知识图谱（设计项，当前未实现，代码中无对应组件）
 - 主节点居中
 - 各数据节点围绕主节点环形排列
 - 节点 hover 时放大 + 光晕
@@ -128,6 +150,8 @@
 - 支持 Markdown 渲染
 
 ## 5. Component Inventory
+
+> 本节为设计期组件清单；当前落地的组件与分层以第 7 节文件结构为准。
 
 ### LoginCard
 - 玻璃拟态卡片
@@ -179,26 +203,80 @@ integrated-query-system/
 ├── package.json
 └── src/
     ├── main.js
-    ├── App.vue
+    ├── App.vue                  # 全局壳：路由出口 + AppHeader + ToastHost
     ├── router/
-    │   └── index.js
-    ├── views/
-    │   ├── LoginView.vue
-    │   ├── QueryView.vue
-    │   ├── ArchiveView.vue      # 一人一档
-    │   └── ReportView.vue
+    │   └── index.js             # history 路由：/login /query /archive /chat /agent
+    ├── views/                   # 页面 = 编排层，业务逻辑下沉到 composables / api
+    │   ├── LoginView.vue        # 登录（表单 + 校验）
+    │   ├── QueryView.vue        # 融合查询（输入 + 数据源选择 + 模块导航）
+    │   ├── ResultsView.vue      # 结果层（叠在查询页之上，CSS 显隐而非路由切换）
+    │   ├── ArchiveView.vue      # 一人一档 / 人员轨迹
+    │   ├── ChatView.vue         # 聊天助手（左会话管理 + 右会话框）
+    │   └── AgentView.vue        # 智能体列表
     ├── components/
-    │   ├── AppHeader.vue        # 公共头部（模块菜单）
-    │   ├── TabLayout.vue
-    │   ├── ParticleBg.vue
-    │   ├── KnowledgeGraph.vue
-    │   ├── DataCard.vue
-    │   └── AIGenerator.vue
+    │   ├── AppHeader.vue        # 公共头部（模块菜单 + 用户名下方「设置模型」入口）
+    │   ├── ModelManager.vue     # 模型配置面板（列表 / 表单 / 连通性测试）
+    │   ├── ImageLightbox.vue    # 通用图片灯箱（名称 / 体积 / 缩放 / 下载）
+    │   ├── TabLayout.vue        # 查询标签页容器
+    │   ├── ui/                  # 与业务无关的通用 UI
+    │   │   └── ToastHost.vue    # 全局轻提示宿主（底部胶囊 / 右上角两种形态）
+    │   ├── archive/             # 一人一档页面组件
+    │   │   ├── RosterDropZone.vue   # 名单拖拽上传
+    │   │   ├── RosterPreview.vue    # 解析后的名单预览（前 5 条）
+    │   │   ├── ApiConfigPanel.vue   # 提取接口地址 + 连通性测试
+    │   │   ├── CacheConfigPanel.vue # 本地缓存开关 / 状态 / 清除
+    │   │   ├── ExtractStates.vue    # 提取的空态 / 进行中 / 失败三态
+    │   │   ├── TracksToolbar.vue    # 区域 / 人员 / 关键词筛选 + 导出
+    │   │   ├── TracksTable.vue      # 轨迹表格
+    │   │   └── PhotoCell.vue        # 照片缩略图 + 加载状态
+    │   ├── login/               # 登录页视觉组件
+    │   │   ├── LoginBrand.vue       # 左侧品牌栏与亮点
+    │   │   ├── DecorationLayer.vue  # 装饰层（悬浮图标 / 网格 / 扫描线 / 四角）
+    │   │   └── ParticleBackground.vue # 粒子画布容器
+    │   └── chat/                # 聊天助手组件
+    │       ├── SessionSidebar.vue   # 左栏：新建/搜索/时间分组/重命名/置顶/删除
+    │       ├── ChatPanel.vue        # 右栏编排
+    │       ├── MessageList.vue      # 气泡列表 + 自动滚底 + 空态预设
+    │       ├── MessageBubble.vue    # 单条消息
+    │       ├── ThinkingPanel.vue    # 思考过程折叠面板
+    │       ├── MarkdownView.vue     # Markdown 渲染 + 代码复制 + 图片点击
+    │       ├── ChatComposer.vue     # 输入区（图片附件、思考开关、模型下拉、发送/停止）
+    │       ├── ExportMenu.vue       # 导出下拉
+    │       └── ChatSettings.vue     # 数据源与接口地址设置
+    ├── composables/             # 状态与逻辑层（模块级单例或工厂函数，不使用 pinia）
+    │   ├── useChatStore.js      # 聊天状态门面（local/remote/直连分流、流式控制）
+    │   ├── useModelStore.js     # 模型配置单例（增删改查、选中、连通性测试）
+    │   ├── useToast.js          # 全局轻提示单例（配合 ui/ToastHost）
+    │   ├── useArchiveRoster.js  # 名单解析、缓存读写、照片状态机
+    │   ├── useMatchTest.js      # 提取接口配置与连通性探测
+    │   ├── useArchiveExtract.js # 提取流程、失败降级、CSV/XLSX 导出
+    │   └── useParticleBackground.js # 粒子动画循环与生命周期清理
+    ├── constants/               # 单一来源的静态配置
+    │   ├── modules.js           # 九大信息模块清单与图标
+    │   └── archive.js           # 提取字段与导出列定义
     ├── api/
-    │   └── archive.js           # 大模型轨迹提取接口层
+    │   ├── archive.js           # 大模型轨迹提取接口层
+    │   ├── chat.js              # 会话 CRUD / 消息 / 补全（REST 契约 + mock + SSE）
+    │   ├── agent.js             # 智能体列表 / 详情 / 建会话 + 内置智能体
+    │   └── provider.js          # OpenAI 兼容 / Anthropic 双协议直连（流式 + 探测）
+    ├── data/
+    │   └── mockData.js          # 查询与登录的 mock 数据
     ├── utils/
     │   ├── excel.js             # xls/xlsx 解析与导出
-    │   └── idb.js               # IndexedDB 本地缓存
+    │   ├── idb.js               # IndexedDB 本地缓存
+    │   ├── chatStore.js         # chat: 前缀的会话/消息/设置读写
+    │   ├── modelStore.js        # chat:models 读写、协议常量、预置模板与校验
+    │   ├── markdown.js          # Markdown 渲染、高亮与导出文本
+    │   ├── format.js            # 体积等通用格式化
+    │   └── timeGroup.js         # 会话按时间分组
     └── styles/
-        └── global.css
+        └── global.css           # CSS 变量、基础重置与全局关键帧
 ```
+
+### 分层约定
+
+- **视图层**（`views/`）只做编排：组装 composable + 子组件，不写数据请求细节。
+- **逻辑层**（`composables/`）跨组件共享时用「模块级 reactive 单例」（如 `useToast` / `useModelStore`）；状态需随页面卸载复位时用工厂函数（如 `useArchiveRoster`），避免单例改变原有生命周期语义。
+- **组件层**（`components/<域>/`）自带 scoped 样式，通用 UI 放 `components/ui/`，业务 UI 按域分目录。
+- **常量层**（`constants/`）承载多页面复用的清单与配置，禁止重复硬编码。
+

@@ -1,0 +1,287 @@
+<template>
+  <div class="agent-page">
+    <AppHeader active="agent">
+      <template #brand>
+        <div class="navbar-title-area">
+          <h1 class="navbar-title font-orbitron">智能体</h1>
+          <p class="navbar-sub">AI Agents</p>
+        </div>
+      </template>
+    </AppHeader>
+
+    <div class="content-wrapper">
+      <!-- 工具条 -->
+      <section class="panel bar-panel">
+        <div class="search">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <input v-model.trim="kw" placeholder="搜索智能体名称 / 简介 / 标签 / 预设问题" />
+          <button v-if="kw" class="s-clear" type="button" @click="kw = ''">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <div class="cats">
+          <button class="cat" :class="{ on: !cat }" type="button" @click="cat = ''">全部</button>
+          <button
+            v-for="c in categories"
+            :key="c"
+            class="cat"
+            :class="{ on: cat === c }"
+            type="button"
+            @click="cat = c"
+          >{{ c }}</button>
+        </div>
+        <div class="tail">
+          <span class="stat"><b>{{ list.length }}</b> / {{ agents.length }} 个智能体</span>
+        </div>
+      </section>
+
+      <p v-if="error" class="err-bar">{{ error }}</p>
+
+      <!-- 骨架 -->
+      <section v-if="loading" class="grid">
+        <div v-for="i in 8" :key="i" class="skel skeleton"></div>
+      </section>
+
+      <!-- 卡片 -->
+      <section v-else-if="list.length" class="grid">
+        <article
+          v-for="a in list"
+          :key="a.id"
+          class="card"
+          :class="{ used: usedIds.has(a.id) }"
+          @click="enter(a)"
+        >
+          <div class="c-top">
+            <span class="c-icon" v-html="a.icon"></span>
+            <div class="c-head">
+              <h3 class="c-name">{{ a.name }}</h3>
+              <span class="c-cat">{{ a.category }}</span>
+            </div>
+            <span class="c-use">
+              开始对话
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" />
+              </svg>
+            </span>
+          </div>
+
+          <p class="c-desc">{{ a.description }}</p>
+
+          <div class="c-tags">
+            <span v-for="t in a.tags" :key="t" class="tag">{{ t }}</span>
+          </div>
+
+          <div class="c-foot">
+            <span v-if="a.capabilities?.thinking" class="cap think">思考模式</span>
+            <span v-if="a.capabilities?.vision" class="cap vision">图片理解</span>
+            <span class="cap preset">{{ a.presetQuestions.length }} 个预设问题</span>
+            <span v-if="a.source === 'hub'" class="cap hub">中枢下发</span>
+            <span v-if="usedIds.has(a.id)" class="cap used">已有会话</span>
+          </div>
+        </article>
+      </section>
+
+      <section v-else class="empty">
+        <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="3" /><path d="M8 12h8" />
+        </svg>
+        <p>没有匹配「{{ kw || cat }}」的智能体</p>
+        <button type="button" @click="kw = ''; cat = ''">重置筛选</button>
+      </section>
+
+      <p class="note">
+        智能体分两组：<b>内置智能体</b>（报告 / 写作 / 质检）由本系统提供；
+        <b>业务智能体</b>从中枢管理系统「智能体管理」拉取（默认 <span class="font-mono">{{ DEFAULT_HUB_API_URL }}</span>，
+        可在右上角设置中改「中枢地址」，需已登录中枢）。点击卡片会创建带 agentId 的会话并跳转聊天助手。
+      </p>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import AppHeader from '@/components/AppHeader.vue'
+import { useChatStore } from '@/composables/useChatStore'
+import { agentCategories, DEFAULT_HUB_API_URL } from '@/api/agent'
+
+const router = useRouter()
+const { state, openAgentSession, initChat, ensureAgents } = useChatStore()
+
+const kw = ref('')
+const cat = ref('')
+const loading = ref(true)
+const error = ref('')
+
+/** 内置 + 中枢业务智能体，与聊天输入框的智能体候选共用同一份缓存 */
+const agents = computed(() => state.agents)
+const categories = computed(() => agentCategories(agents.value))
+const usedIds = computed(() => new Set(state.sessions.map((s) => s.agentId).filter(Boolean)))
+
+const list = computed(() => {
+  const q = kw.value.toLowerCase()
+  return agents.value.filter((a) => {
+    if (cat.value && a.category !== cat.value) return false
+    if (!q) return true
+    return `${a.name} ${a.description} ${(a.tags || []).join(' ')} ${(a.presetQuestions || []).join(' ')}`
+      .toLowerCase().includes(q)
+  })
+})
+
+async function load(force = false) {
+  loading.value = true
+  error.value = ''
+  await ensureAgents(force)
+  if (state.agentsError) error.value = `${state.agentsError}（内置智能体不受影响）`
+  loading.value = false
+}
+
+async function enter(a) {
+  await openAgentSession(a.id)
+  router.push({ path: '/chat', query: { agent: a.id } })
+}
+
+onMounted(async () => {
+  await initChat()
+  await load()
+})
+</script>
+
+<style scoped>
+.agent-page {
+  min-height: 100vh;
+  display: flex; flex-direction: column;
+  background:
+    radial-gradient(ellipse 80% 50% at 15% -5%, rgba(0, 212, 255, 0.10) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 45% at 90% 10%, rgba(0, 255, 136, 0.05) 0%, transparent 60%),
+    var(--background);
+}
+.agent-page::before {
+  content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  background-image:
+    linear-gradient(rgba(0, 212, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 212, 255, 0.03) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+.content-wrapper {
+  flex: 1; display: flex; flex-direction: column; gap: 18px;
+  padding: 22px 40px 48px; max-width: 1440px; width: 100%; margin: 0 auto;
+  box-sizing: border-box; position: relative; z-index: 1;
+}
+.panel {
+  background: rgba(8, 11, 22, 0.85);
+  border: 1px solid rgba(0, 212, 255, 0.18);
+  border-radius: 16px;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+}
+
+/* 工具条 */
+.bar-panel { padding: 14px 18px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.search {
+  display: flex; align-items: center; gap: 8px; min-width: 300px; flex: 1;
+  height: 38px; padding: 0 12px; border-radius: 10px;
+  background: rgba(4, 8, 18, 0.6); border: 1px solid rgba(0, 212, 255, 0.18); color: var(--text-muted);
+}
+.search:focus-within { border-color: var(--primary); color: var(--primary); }
+.search input {
+  flex: 1; min-width: 0; background: transparent; border: 0; outline: none;
+  color: var(--text-primary); font-family: inherit; font-size: 13.5px;
+}
+.search input::placeholder { color: var(--text-muted); }
+.s-clear { background: transparent; border: 0; color: var(--text-muted); cursor: pointer; display: flex; }
+.s-clear:hover { color: var(--accent); }
+.cats { display: flex; gap: 7px; flex-wrap: wrap; }
+.cat {
+  padding: 6px 13px; border-radius: 999px; cursor: pointer;
+  background: transparent; border: 1px solid rgba(0, 212, 255, 0.2);
+  color: var(--text-secondary); font-family: inherit; font-size: 12.5px; transition: all 0.2s;
+}
+.cat:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.5); }
+.cat.on {
+  color: #04101c; font-weight: 600;
+  background: linear-gradient(135deg, var(--primary), var(--secondary));
+  border-color: transparent;
+}
+.tail { margin-left: auto; }
+.stat { font-size: 12.5px; color: var(--text-muted); white-space: nowrap; }
+.stat b { color: var(--secondary); font-size: 15px; font-family: 'JetBrains Mono', Consolas, monospace; }
+
+.err-bar {
+  margin: 0; padding: 9px 14px; border-radius: 10px; font-size: 12.8px;
+  background: rgba(255, 107, 53, 0.1); border: 1px solid rgba(255, 107, 53, 0.32); color: var(--accent);
+}
+
+/* 卡片网格 */
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+.skel { height: 176px; border-radius: 14px; }
+.card {
+  position: relative; padding: 18px; border-radius: 14px; cursor: pointer;
+  background: rgba(8, 11, 22, 0.85); border: 1px solid rgba(0, 212, 255, 0.18);
+  backdrop-filter: blur(12px); transition: all 0.25s; overflow: hidden;
+  display: flex; flex-direction: column; gap: 11px;
+  animation: fade-in-up 0.35s ease both;
+}
+.card::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0;
+  background: linear-gradient(135deg, rgba(0, 212, 255, 0.08), transparent 55%);
+  transition: opacity 0.25s;
+}
+.card:hover {
+  transform: translateY(-3px); border-color: rgba(0, 212, 255, 0.46);
+  box-shadow: 0 12px 34px rgba(0, 212, 255, 0.16);
+}
+.card:hover::after { opacity: 1; }
+.card.used { border-color: rgba(0, 255, 136, 0.3); }
+
+.c-top { display: flex; align-items: flex-start; gap: 12px; }
+.c-icon {
+  width: 42px; height: 42px; border-radius: 12px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 212, 255, 0.1); border: 1px solid rgba(0, 212, 255, 0.26); color: var(--primary);
+}
+.c-icon :deep(svg) { width: 21px; height: 21px; }
+.card:hover .c-icon { color: var(--secondary); border-color: rgba(0, 255, 136, 0.4); background: rgba(0, 255, 136, 0.1); }
+.c-head { flex: 1; min-width: 0; }
+.c-name { margin: 0; font-size: 15.5px; font-weight: 600; color: var(--text-primary); }
+.c-cat { font-size: 11.5px; color: var(--text-muted); }
+.c-use {
+  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+  font-size: 12px; color: var(--primary); opacity: 0; transform: translateX(-6px); transition: all 0.25s;
+}
+.card:hover .c-use { opacity: 1; transform: none; }
+.c-desc {
+  margin: 0; font-size: 12.8px; line-height: 1.7; color: var(--text-secondary);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.c-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.c-foot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px; }
+.cap {
+  font-size: 10.8px; padding: 2px 8px; border-radius: 999px;
+  background: rgba(0, 212, 255, 0.08); border: 1px solid rgba(0, 212, 255, 0.2); color: var(--text-secondary);
+}
+.cap.think { color: var(--secondary); border-color: rgba(0, 255, 136, 0.32); background: rgba(0, 255, 136, 0.09); }
+.cap.vision { color: #B388FF; border-color: rgba(179, 136, 255, 0.32); background: rgba(179, 136, 255, 0.1); }
+.cap.hub { color: var(--primary); border-color: rgba(0, 212, 255, 0.34); background: rgba(0, 212, 255, 0.1); }
+.cap.used { color: var(--accent); border-color: rgba(255, 107, 53, 0.34); background: rgba(255, 107, 53, 0.1); }
+
+.empty {
+  padding: 62px 20px; text-align: center; color: var(--text-muted);
+  background: rgba(8, 11, 22, 0.6); border: 1px dashed rgba(0, 212, 255, 0.22); border-radius: 16px;
+}
+.empty svg { color: rgba(0, 212, 255, 0.4); }
+.empty p { margin: 14px 0 18px; font-size: 13.5px; }
+.empty button {
+  height: 32px; padding: 0 18px; border-radius: 9px; cursor: pointer;
+  background: transparent; border: 1px solid rgba(0, 212, 255, 0.3);
+  color: var(--primary); font-family: inherit; font-size: 12.8px;
+}
+.empty button:hover { background: rgba(0, 212, 255, 0.1); }
+
+.note { margin: 4px 0 0; font-size: 12px; line-height: 1.8; color: var(--text-muted); }
+.note .font-mono { color: var(--primary); }
+</style>

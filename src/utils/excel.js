@@ -100,14 +100,16 @@ export const PLACEHOLDER_IMG =
  * @param {Array<object>} rows 数据行
  * @param {Array<{key:string,title:string}>} columns 列定义
  * @param {string} fileName 输出文件名（不含扩展名）
+ * @param {string} sheetName 工作表名，默认「轨迹数据」；Excel 限制 31 字符且不含 []:*?/\
  */
-export function exportXlsx(rows, columns, fileName) {
+export function exportXlsx(rows, columns, fileName, sheetName = '轨迹数据') {
   const aoa = [columns.map(c => c.title)]
   rows.forEach(r => aoa.push(columns.map(c => r[c.key] ?? '')))
   const ws = XLSX.utils.aoa_to_sheet(aoa)
   ws['!cols'] = columns.map(c => ({ wch: c.width || 16 }))
   const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, ws, '轨迹数据')
+  const safeSheet = String(sheetName || '轨迹数据').replace(/[\\/*?[\]:]/g, '').slice(0, 31) || '轨迹数据'
+  XLSX.utils.book_append_sheet(wb, ws, safeSheet)
   XLSX.writeFile(wb, `${fileName}.xlsx`)
 }
 
