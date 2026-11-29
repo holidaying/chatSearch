@@ -35,7 +35,7 @@
       :agent-icon="icon"
       :is-last="i === messages.length - 1"
       @copy="(msg) => emit('copy', msg)"
-      @export-text="(msg) => emit('export-text', msg)"
+      @export-word="(msg) => emit('export-word', msg)"
       @regenerate="emit('regenerate')"
       @image-click="(imgs, idx) => emit('image-click', imgs, idx)"
     />
@@ -58,7 +58,7 @@ const props = defineProps({
   title: { type: String, default: '开始新的对话' },
   desc: { type: String, default: '直接输入问题，或从左侧选择历史会话。支持思考模式、Markdown 与图片预览。' }
 })
-const emit = defineEmits(['load-more', 'copy', 'export-text', 'regenerate', 'preset', 'image-click'])
+const emit = defineEmits(['load-more', 'copy', 'export-word', 'regenerate', 'preset', 'image-click'])
 
 const scroller = ref(null)
 const icon = props.agentIcon || ICONS.analysis

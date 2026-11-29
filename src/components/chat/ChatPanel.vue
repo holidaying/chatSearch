@@ -46,7 +46,7 @@
       :desc="agent?.description || '直接输入问题，或从左侧选择历史会话。支持思考模式、Markdown 与图片预览。'"
       @load-more="loadMore"
       @copy="onCopy"
-      @export-text="onExportText"
+      @export-word="onExportWord"
       @regenerate="onRegenerate"
       @preset="(q) => composerRef?.sendText(q)"
       @image-click="(imgs, idx) => emit('image-click', imgs, idx)"
@@ -87,7 +87,8 @@ import ChatComposer from './ChatComposer.vue'
 import ExportMenu from './ExportMenu.vue'
 import ChatSettings from './ChatSettings.vue'
 import { useChatStore } from '@/composables/useChatStore'
-import { copyText, buildMessageText, downloadBlob, safeFileName } from '@/utils/markdown'
+import { copyText, safeFileName } from '@/utils/markdown'
+import { exportSessionDocx } from '@/utils/word'
 
 const emit = defineEmits(['image-click'])
 
@@ -133,10 +134,13 @@ async function onCopy(message) {
   toast(ok ? '已复制到剪贴板' : '复制失败，请手动选择文本')
 }
 
-function onExportText(message) {
+function onExportWord(message) {
   const name = safeFileName(session.value?.title || '消息记录')
-  downloadBlob(buildMessageText(message, { agentName: agent.value?.name || '' }), `${name}_${message.id}.txt`, 'text/plain;charset=utf-8')
-  toast('已导出单条消息 txt')
+  exportSessionDocx(session.value, [message], `${name}_${message.id}`, {
+    agentName: agent.value?.name || '',
+    includeReasoning: true
+  })
+  toast('已导出本条回复 Word')
 }
 
 async function clear() {

@@ -284,30 +284,53 @@ function codePara(text) {
   return stylePara('Code', runs ? `<w:r>${runs}</w:r>` : '')
 }
 
+/** 列表项内可直接按行内处理的标签，其余子节点走块级渲染 */
+const LI_INLINE_TAG = /^(STRONG|B|EM|I|DEL|S|STRIKE|CODE|VAR|KBD|SAMP|A|BR|IMG|SUB|SUP|U|MARK|SMALL|CITE|Q|SPAN|ABBR|TIME|LABEL)$/
+/** 列表项内的 P/DIV：把其中的行内节点并入当前列表项段落 */
+const LI_FLAT_TAG = /^(P|DIV)$/
+
 /** 有序/无序列表 → w:numPr 段落，支持嵌套 */
 function listTo(el, ctx, ordered, level) {
   const numId = ordered ? 2 : 1
   const ilvl = Math.min(level, 8)
+  const pPr =
+    `<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="${numId}"/></w:numPr>` +
+    `<w:ind w:left="${720 + ilvl * 360}" w:hanging="360"/>`
   const out = []
   for (const li of [...el.children]) {
     if (li.tagName !== 'LI') continue
-    const inline = []
     const nested = []
-    for (const child of [...li.childNodes]) {
-      const t = child.tagName
-      if (t === 'UL' || t === 'OL') nested.push(child)
-      else if (child.nodeType === 1 && /^(P|DIV)$/.test(t)) inline.push(...[...child.childNodes])
-      else if (child.nodeType === 1) out.push(...blockNodes([child], ctx, level))
-      else inline.push(child)
+    let inline = []
+    let hasBlock = false
+    const flush = () => {
+      const runs = inline.map((c) => inlineTo(c, ctx)).join('')
+      inline = []
+      if (runs || hasBlock) out.push(paragraph(runs, pPr))
     }
-    const runs = inline.map((c) => inlineTo(c, ctx)).join('')
-    out.push(
-      paragraph(
-        runs,
-        `<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="${ilvl}"/><w:numId w:val="${numId}"/></w:numPr>` +
-          `<w:ind w:left="${720 + ilvl * 360}" w:hanging="360"/>`
-      )
-    )
+    for (const child of [...li.childNodes]) {
+      if (child.nodeType === 3) {
+        inline.push(child)
+        continue
+      }
+      if (child.nodeType !== 1) continue
+      const t = child.tagName
+      if (t === 'UL' || t === 'OL') {
+        nested.push(child)
+        continue
+      }
+      if (LI_FLAT_TAG.test(t)) {
+        inline.push(...[...child.childNodes])
+        continue
+      }
+      if (LI_INLINE_TAG.test(t)) {
+        inline.push(child)
+        continue
+      }
+      flush()
+      hasBlock = true
+      out.push(...blockNodes([child], ctx, level))
+    }
+    flush()
     for (const n of nested) out.push(...listTo(n, ctx, n.tagName === 'OL', level + 1))
   }
   return out
