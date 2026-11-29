@@ -19,6 +19,15 @@ export default defineConfig({
         target: 'http://localhost:8181',
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/hub-api/, '/api')
+      },
+      // 千问「token 套餐」网关：/llm-api/xxx → https://token-plan.maas.qianwenaiapi.com/xxx
+      // 该网关对携带 Authorization 的 CORS 预检直接返回 401 且不带 Access-Control-Allow-Origin，
+      // 浏览器无法直连，必须经代理转发；生产由 nginx 反代同名前缀（见 deploy/nginx.conf）
+      '/llm-api': {
+        target: 'https://token-plan.maas.qianwenaiapi.com',
+        changeOrigin: true,
+        secure: true,
+        rewrite: (p) => p.replace(/^\/llm-api/, '')
       }
     }
   }
