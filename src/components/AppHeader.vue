@@ -39,26 +39,54 @@
     <!-- 页面自定义导航（如查询结果 Tab 栏） -->
     <slot name="tabs" />
 
-    <!-- 右侧：用户信息（名称下方可进入模型设置） + 退出 -->
+    <!-- 右侧：用户菜单（鼠标移入或点击展开配置项） + 退出 -->
     <div class="navbar-right">
-      <div class="user-info">
-        <div class="user-avatar">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="8" r="4" />
-            <path d="M4 20c0-4 4-6 8-6s8 2 8 6" />
-          </svg>
-        </div>
-        <div class="user-block">
-          <span class="username">{{ currentUser }}</span>
-          <button class="model-btn" type="button" title="配置可调用的大模型" @click="openModelManager">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      <div class="user-menu" ref="menuRoot" @mouseenter="hoverIn" @mouseleave="hoverOut">
+        <button class="user-info" type="button" :class="{ on: menuOpen }" @click="toggleMenu">
+          <span class="user-avatar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="8" r="4" />
+              <path d="M4 20c0-4 4-6 8-6s8 2 8 6" />
             </svg>
-            设置模型
-            <span v-if="modelCount" class="model-count">{{ modelCount }}</span>
-          </button>
-        </div>
+          </span>
+          <span class="username">{{ currentUser }}</span>
+          <svg class="caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+
+        <Transition name="dd">
+          <div v-if="menuOpen" class="dropdown" role="menu">
+            <button class="dd-item" type="button" title="配置可调用的大模型" @click="openModelManager">
+              <span class="dd-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="3" />
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                </svg>
+              </span>
+              <span class="dd-label">设置大模型</span>
+              <span v-if="modelCount" class="dd-badge">{{ modelCount }}</span>
+            </button>
+
+            <button class="dd-item" type="button" :class="{ on: apiOpen }" @click="toggleApi">
+              <span class="dd-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 3v6" /><path d="M15 3v6" />
+                  <path d="M6 9h12v3a6 6 0 0 1-6 6 6 6 0 0 1-6-6V9z" />
+                  <path d="M12 18v3" />
+                </svg>
+              </span>
+              <span class="dd-label">设置智能体拉取接口</span>
+              <svg class="dd-arrow" :class="{ on: apiOpen }" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 6 15 12 9 18" />
+              </svg>
+            </button>
+
+            <div v-if="apiOpen" class="dd-panel">
+              <ApiSettingsPanel :settings="state.settings" show-cancel @save="onSaveSettings" @cancel="apiOpen = false" />
+            </div>
+          </div>
+        </Transition>
       </div>
       <button class="logout-btn" @click="handleLogout">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -80,10 +108,12 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import ModelManager from './ModelManager.vue'
+import ApiSettingsPanel from './ApiSettingsPanel.vue'
 import { useModelStore } from '@/composables/useModelStore'
+import { useChatStore } from '@/composables/useChatStore'
 import { useToast } from '@/composables/useToast'
 
 defineProps({
@@ -96,14 +126,83 @@ const router = useRouter()
 const currentUser = ref(localStorage.getItem('username') || 'Admin')
 
 const { modelState, ensureModels } = useModelStore()
+const { state, updateSettings, ensureAgents } = useChatStore()
 const { show: showToast } = useToast()
 const modelsOpen = ref(false)
 
 const modelCount = computed(() => modelState.list.filter((m) => m.enabled).length)
 
-onMounted(ensureModels)
+/* ── 用户下拉菜单：鼠标移入展开，点击固定，外部点击 / Esc 收起 ── */
+const menuRoot = ref(null)
+const menuOpen = ref(false)
+// 点击展开后固定住，避免鼠标移出就丢失正在编辑的接口配置
+const menuPinned = ref(false)
+const apiOpen = ref(false)
+let hoverTimer = null
+
+function hoverIn() {
+  clearTimeout(hoverTimer)
+  menuOpen.value = true
+}
+
+function hoverOut() {
+  if (menuPinned.value) return
+  hoverTimer = setTimeout(() => { menuOpen.value = false }, 220)
+}
+
+function toggleMenu() {
+  if (menuOpen.value && menuPinned.value) {
+    closeMenu()
+    return
+  }
+  menuOpen.value = true
+  menuPinned.value = true
+}
+
+function closeMenu() {
+  clearTimeout(hoverTimer)
+  menuPinned.value = false
+  apiOpen.value = false
+  menuOpen.value = false
+}
+
+function toggleApi() {
+  apiOpen.value = !apiOpen.value
+  if (apiOpen.value) {
+    menuOpen.value = true
+    menuPinned.value = true
+  }
+}
+
+function onDocClick(e) {
+  if (menuOpen.value && menuRoot.value && !menuRoot.value.contains(e.target)) closeMenu()
+}
+
+function onKeydown(e) {
+  if (e.key === 'Escape' && menuOpen.value) closeMenu()
+}
+
+onMounted(() => {
+  ensureModels()
+  document.addEventListener('click', onDocClick, true)
+  document.addEventListener('keydown', onKeydown)
+})
+onUnmounted(() => {
+  clearTimeout(hoverTimer)
+  document.removeEventListener('click', onDocClick, true)
+  document.removeEventListener('keydown', onKeydown)
+})
+
+async function onSaveSettings(patch) {
+  await updateSettings(patch)
+  // 智能体 / 中枢地址变更后立即重新拉取，无需刷新页面
+  if (patch.hubApiUrl !== undefined || patch.agentApiUrl !== undefined) ensureAgents(true)
+  flash('接口设置已保存并生效')
+  closeMenu()
+}
 
 function openModelManager() {
+  closeMenu()
   modelsOpen.value = true
 }
 
@@ -180,9 +279,18 @@ function handleLogout() {
 }
 .logo-small { display: flex; align-items: center; flex-shrink: 0; }
 .navbar-right { display: flex; align-items: center; gap: 20px; flex-shrink: 0; margin-left: auto; }
-.user-info { display: flex; align-items: center; gap: 10px; }
+.user-menu { position: relative; }
+.user-info {
+  display: flex; align-items: center; gap: 10px;
+  padding: 4px 8px 4px 4px; border-radius: 999px; cursor: pointer;
+  background: transparent; border: 1px solid transparent;
+  font-family: inherit; transition: all 0.22s;
+}
+.user-info:hover, .user-info.on { border-color: rgba(0, 212, 255, 0.3); background: rgba(0, 212, 255, 0.08); }
 .user-avatar { width: 36px; height: 36px; border-radius: 50%; background: rgba(0, 212, 255, 0.12); border: 1px solid rgba(0, 212, 255, 0.3); display: flex; align-items: center; justify-content: center; color: var(--primary); }
 .username { font-size: 14px; color: var(--text-primary); font-weight: 500; }
+.caret { color: var(--text-muted); transition: transform 0.22s; }
+.user-info.on .caret { transform: rotate(180deg); color: var(--primary); }
 .logout-btn {
   display: inline-flex;
   align-items: center;
@@ -243,19 +351,36 @@ function handleLogout() {
 .module-icon { display: flex; align-items: center; justify-content: center; }
 .module-label { line-height: 1; }
 
-/* 用户名下方的「设置模型」入口 */
-.user-block { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
-.model-btn {
-  display: inline-flex; align-items: center; gap: 4px;
-  height: 19px; padding: 0 7px; border-radius: 6px; cursor: pointer;
-  font-family: inherit; font-size: 11.5px; font-weight: 500;
-  color: var(--text-muted); background: rgba(0, 212, 255, 0.06);
-  border: 1px solid rgba(0, 212, 255, 0.18); transition: all 0.2s;
+/* ── 用户下拉菜单：配置入口默认隐藏，移入 / 点击后展示 ── */
+.dropdown {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 320;
+  width: 336px; padding: 6px; border-radius: 12px;
+  background: rgba(8, 14, 26, 0.985); border: 1px solid rgba(0, 212, 255, 0.26);
+  box-shadow: 0 16px 46px rgba(0, 0, 0, 0.62);
 }
-.model-btn:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.5); background: rgba(0, 212, 255, 0.14); }
-.model-count {
-  min-width: 15px; padding: 0 4px; border-radius: 4px; text-align: center;
-  font-size: 10px; color: var(--secondary); background: rgba(0, 255, 136, 0.14);
+.dd-item {
+  display: flex; align-items: center; gap: 9px; width: 100%;
+  padding: 9px 10px; border-radius: 9px; cursor: pointer; text-align: left;
+  background: transparent; border: 1px solid transparent;
+  color: var(--text-secondary); font-family: inherit; font-size: 13px; transition: all 0.18s;
+}
+.dd-item:hover { color: var(--primary); background: rgba(0, 212, 255, 0.09); border-color: rgba(0, 212, 255, 0.22); }
+.dd-item.on { color: var(--primary); background: rgba(0, 212, 255, 0.12); border-color: rgba(0, 212, 255, 0.3); }
+.dd-ico { display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--primary); flex-shrink: 0; }
+.dd-ico :deep(svg) { width: 16px; height: 16px; }
+.dd-label { flex: 1; min-width: 0; }
+.dd-badge {
+  min-width: 18px; padding: 0 5px; border-radius: 5px; text-align: center;
+  font-size: 11px; color: var(--secondary); background: rgba(0, 255, 136, 0.14);
   border: 1px solid rgba(0, 255, 136, 0.3);
 }
+.dd-arrow { color: var(--text-muted); transition: transform 0.2s; flex-shrink: 0; }
+.dd-arrow.on { transform: rotate(90deg); color: var(--primary); }
+.dd-panel {
+  margin-top: 6px; padding: 12px; border-radius: 10px;
+  background: rgba(4, 8, 18, 0.6); border: 1px solid rgba(0, 212, 255, 0.16);
+  max-height: calc(100vh - 140px); overflow-y: auto;
+}
+.dd-enter-active, .dd-leave-active { transition: all 0.18s ease; transform-origin: top right; }
+.dd-enter-from, .dd-leave-to { opacity: 0; transform: scale(0.96) translateY(-4px); }
 </style>

@@ -494,7 +494,7 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
     if (cfg && !cfg.apiKey) {
       // 缺密钥直接短路，避免无意义的跨域请求
       draft.status = 'error'
-      draft.error = `「${cfg.name}」尚未填写 API Key，请在右上角「设置模型」中补全后再发送。`
+      draft.error = `「${cfg.name}」尚未填写 API Key，请在右上角头像菜单的「设置大模型」中补全后再发送。`
       state.error = draft.error
     } else if (cfg) {
       // 直连用户配置的模型端点（OpenAI 兼容 / Anthropic）

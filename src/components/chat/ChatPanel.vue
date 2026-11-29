@@ -159,7 +159,7 @@ async function onModelChange(v) {
   await chooseModel(v)
   const hit = modelChoices.value.find((m) => m.value === v)
   if (!v) toast('已切回' + (isRemote.value ? '后端网关默认模型' : '本地演示模型'))
-  else if (hit && hit.ready === false) toast(`已选用「${hit.label}」，请在右上角「设置模型」中填写 API Key`)
+  else if (hit && hit.ready === false) toast(`已选用「${hit.label}」，请在右上角头像菜单「设置大模型」中填写 API Key`)
   else toast(`已切换到模型「${hit?.label || v}」，下一条消息起直连生效`)
 }
 
