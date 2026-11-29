@@ -88,6 +88,15 @@
       </section>
     </div>
 
+    <div class="side-foot">
+      <button class="collapse" type="button" title="收起会话列表" @click="emit('toggle-side')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="16" rx="2" /><line x1="9" y1="4" x2="9" y2="20" />
+        </svg>
+        收起会话列表
+      </button>
+    </div>
+
     <!-- 删除确认 -->
     <Transition name="fade">
       <div v-if="pending" class="confirm" @click.self="pending = null">
@@ -113,7 +122,7 @@ const props = defineProps({
   activeId: { type: String, default: '' },
   loading: { type: Boolean, default: false }
 })
-const emit = defineEmits(['select', 'create', 'rename', 'delete', 'toggle-pin'])
+const emit = defineEmits(['select', 'create', 'rename', 'delete', 'toggle-pin', 'toggle-side'])
 
 const kw = ref('')
 const editingId = ref('')
@@ -218,6 +227,16 @@ function shortTime(ts) {
 .side-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 8px 14px; }
 .side-body::-webkit-scrollbar { width: 6px; }
 .side-body::-webkit-scrollbar-thumb { background: rgba(0, 212, 255, 0.2); border-radius: 3px; }
+
+.side-foot { padding: 8px 10px 10px; border-top: 1px solid rgba(0, 212, 255, 0.12); }
+.collapse {
+  width: 100%; height: 30px; border-radius: 8px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  background: transparent; border: 1px solid rgba(0, 212, 255, 0.16);
+  color: var(--text-muted); font-family: inherit; font-size: 12.2px; letter-spacing: 0.4px;
+  transition: all 0.2s;
+}
+.collapse:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.42); background: rgba(0, 212, 255, 0.08); }
 .ph { padding: 26px 12px; text-align: center; font-size: 12.5px; color: var(--text-muted); line-height: 1.7; }
 
 .group { margin-bottom: 10px; }

@@ -7,14 +7,6 @@
           <p class="navbar-sub">Chat Assistant</p>
         </div>
       </template>
-      <template #tabs>
-        <button class="side-toggle" type="button" :title="sideOpen ? '收起会话列表' : '展开会话列表'" @click="sideOpen = !sideOpen">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="4" width="18" height="16" rx="2" /><line x1="9" y1="4" x2="9" y2="20" />
-          </svg>
-          会话列表
-        </button>
-      </template>
     </AppHeader>
 
     <div class="content-wrapper">
@@ -31,6 +23,17 @@
       </p>
 
       <div class="layout">
+        <button
+          v-if="!sideOpen"
+          class="side-expand"
+          type="button"
+          title="展开会话列表"
+          @click="sideOpen = true"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2" /><line x1="9" y1="4" x2="9" y2="20" />
+          </svg>
+        </button>
         <Transition name="side">
           <SessionSidebar
             v-show="sideOpen"
@@ -42,6 +45,7 @@
             @rename="onRename"
             @delete="onDelete"
             @toggle-pin="onPin"
+            @toggle-side="sideOpen = false"
           />
         </Transition>
         <ChatPanel @image-click="openLightbox" />
@@ -141,13 +145,14 @@ onMounted(async () => {
   background-size: 48px 48px;
 }
 
-.side-toggle {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 32px; padding: 0 12px; border-radius: 9px; cursor: pointer;
-  background: rgba(0, 212, 255, 0.06); border: 1px solid rgba(0, 212, 255, 0.2);
-  color: var(--text-secondary); font-family: inherit; font-size: 12.8px; transition: all 0.2s;
+.side-expand {
+  width: 30px; align-self: stretch; flex-shrink: 0; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(8, 12, 24, 0.66);
+  border: 1px solid rgba(0, 212, 255, 0.16); border-radius: 14px;
+  color: var(--text-muted); transition: all 0.2s;
 }
-.side-toggle:hover { color: var(--primary); border-color: var(--primary); }
+.side-expand:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.42); background: rgba(0, 212, 255, 0.08); }
 
 .content-wrapper {
   flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;
