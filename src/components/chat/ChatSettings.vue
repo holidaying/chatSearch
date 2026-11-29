@@ -1,5 +1,5 @@
 <template>
-  <div class="set" ref="root">
+  <div class="set">
     <button class="btn" type="button" title="数据源设置" @click="toggle">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="3" />
@@ -18,10 +18,11 @@
 
 <script setup>
 /**
- * 聊天页的数据源齿轮入口：只负责按钮、弹层定位与外部点击关闭，
+ * 聊天页的数据源齿轮入口：只负责按钮与弹层定位，
+ * 弹层不因点击空白处关闭（避免未保存就丢失编辑内容），由齿轮按钮开合、保存后自动收起；
  * 字段与探测/保存逻辑复用 ApiSettingsPanel（与导航栏用户菜单同一份实现）。
  */
-import { onMounted, onUnmounted, ref } from 'vue'
+import { ref } from 'vue'
 import ApiSettingsPanel from '@/components/ApiSettingsPanel.vue'
 
 defineProps({
@@ -29,7 +30,6 @@ defineProps({
 })
 const emit = defineEmits(['save'])
 
-const root = ref(null)
 const open = ref(false)
 
 function toggle() {
@@ -40,12 +40,6 @@ function onSave(patch) {
   emit('save', patch)
   open.value = false
 }
-
-function onDocClick(e) {
-  if (open.value && root.value && !root.value.contains(e.target)) open.value = false
-}
-onMounted(() => document.addEventListener('click', onDocClick, true))
-onUnmounted(() => document.removeEventListener('click', onDocClick, true))
 </script>
 
 <style scoped>

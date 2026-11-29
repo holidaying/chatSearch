@@ -175,6 +175,8 @@ function toggleApi() {
 }
 
 function onDocClick(e) {
+  // 正在编辑接口配置时，点击空白处不收起，避免还没保存就丢失面板
+  if (apiOpen.value) return
   if (menuOpen.value && menuRoot.value && !menuRoot.value.contains(e.target)) closeMenu()
 }
 

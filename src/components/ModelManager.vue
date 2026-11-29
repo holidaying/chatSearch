@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <Transition name="mm">
-      <div v-if="open" class="mm-mask" @click.self="close">
+      <div v-if="open" class="mm-mask">
         <section class="mm-panel" role="dialog" aria-modal="true" aria-label="模型配置">
           <header class="mm-head">
             <div class="mm-title">
