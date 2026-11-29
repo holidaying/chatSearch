@@ -4,7 +4,6 @@
       <template #brand>
         <div class="navbar-title-area">
           <h1 class="navbar-title font-orbitron">聊天助手</h1>
-          <p class="navbar-sub">Chat Assistant</p>
         </div>
       </template>
     </AppHeader>

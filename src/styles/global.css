@@ -73,6 +73,24 @@ body {
   font-family: 'Orbitron', sans-serif;
 }
 
+/* 导航栏品牌标题：融合查询 / 智能体 / 聊天助手 / 人员轨迹 共用，
+   统一写在全局，避免各页面各自定义导致字号与颜色不一致 */
+.navbar-title-area {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+.navbar-title {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  background: linear-gradient(135deg, var(--primary), var(--secondary));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  white-space: nowrap;
+}
+
 .font-mono {
   font-family: 'JetBrains Mono', monospace;
 }

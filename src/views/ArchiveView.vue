@@ -5,7 +5,6 @@
       <template #brand>
         <div class="navbar-title-area">
           <h1 class="navbar-title font-orbitron">人员轨迹</h1>
-          <p class="navbar-sub">Person Trajectory Archive</p>
         </div>
       </template>
     </AppHeader>
@@ -295,13 +294,7 @@ onUnmounted(() => {
     linear-gradient(90deg, rgba(0,212,255,0.035) 1px, transparent 1px);
   background-size: 40px 40px;
 }
-.navbar-title-area { display: flex; flex-direction: column; flex-shrink: 0; }
-.navbar-title {
-  font-size: 18px; font-weight: 800; letter-spacing: 2px;
-  background: linear-gradient(135deg, var(--primary), var(--secondary));
-  -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; white-space: nowrap;
-}
-.navbar-sub { font-size: 11px; color: var(--text-secondary); letter-spacing: 1px; white-space: nowrap; }
+/* 品牌标题样式统一在 styles/global.css，此处不再重复定义 */
 
 .content-wrapper {
   flex: 1; display: flex; flex-direction: column; gap: 18px;

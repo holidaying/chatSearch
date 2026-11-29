@@ -7,7 +7,6 @@
       <template #brand>
         <div v-if="!resultTabs.length" class="navbar-title-area">
           <h1 class="navbar-title font-orbitron">智能体融合查询系统</h1>
-          <p class="navbar-sub">Intelligent Fusion Query Platform</p>
         </div>
       </template>
 
@@ -391,14 +390,7 @@ onMounted(() => {
   background-size: 40px 40px;
 }
 
-/* ── 品牌标题（AppHeader #brand 插槽内） ── */
-.navbar-title-area {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-}
-.navbar-title { font-size: 18px; font-weight: 800; letter-spacing: 2px; background: linear-gradient(135deg, var(--primary), var(--secondary)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; white-space: nowrap; }
-.navbar-sub { font-size: 11px; color: var(--text-secondary); letter-spacing: 1px; white-space: nowrap; }
+/* 品牌标题样式统一在 styles/global.css，此处不再重复定义 */
 
 /* ── 导航 Tab 栏 ───────────────────── */
 .nav-tabs {

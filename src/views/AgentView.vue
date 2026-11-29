@@ -4,7 +4,6 @@
       <template #brand>
         <div class="navbar-title-area">
           <h1 class="navbar-title font-orbitron">智能体</h1>
-          <p class="navbar-sub">AI Agents</p>
         </div>
       </template>
     </AppHeader>
