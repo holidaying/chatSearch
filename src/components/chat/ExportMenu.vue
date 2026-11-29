@@ -22,6 +22,10 @@
           <span class="fmt md">MD</span>
           <span class="txt">导出 Markdown<div class="sub">整会话存档，含图片链接</div></span>
         </button>
+        <button class="opt" type="button" @click="doExport('docx')">
+          <span class="fmt wd">DOC</span>
+          <span class="txt">导出 Word<div class="sub">.docx，保留标题/表格/代码格式</div></span>
+        </button>
         <button class="opt" type="button" @click="doExport('xlsx')">
           <span class="fmt xl">XLS</span>
           <span class="txt">导出 Excel<div class="sub">按消息逐行表格</div></span>
@@ -39,6 +43,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { buildSessionMarkdown, messagesToRows, MESSAGE_EXPORT_COLUMNS, safeFileName, downloadBlob } from '@/utils/markdown'
 import { exportXlsx, exportCsv } from '@/utils/excel'
+import { exportSessionDocx } from '@/utils/word'
 
 const props = defineProps({
   session: { type: Object, default: null },
@@ -76,12 +81,11 @@ function doExport(kind) {
   const name = safeFileName(props.session?.title || '会话记录')
   const file = `${name}_${stamp()}`
 
+  const opts = { agentName: props.agentName, includeReasoning: includeReasoning.value }
   if (kind === 'md') {
-    downloadBlob(
-      buildSessionMarkdown(props.session, list, { agentName: props.agentName, includeReasoning: includeReasoning.value }),
-      `${file}.md`,
-      'text/markdown;charset=utf-8'
-    )
+    downloadBlob(buildSessionMarkdown(props.session, list, opts), `${file}.md`, 'text/markdown;charset=utf-8')
+  } else if (kind === 'docx') {
+    exportSessionDocx(props.session, list, file, opts)
   } else if (kind === 'xlsx') {
     exportXlsx(messagesToRows(list), MESSAGE_EXPORT_COLUMNS, file, props.agentName ? `智能会话` : '会话记录')
   } else {
@@ -134,6 +138,7 @@ function doExport(kind) {
 .fmt.md { background: rgba(0, 212, 255, 0.14); color: var(--primary); }
 .fmt.xl { background: rgba(0, 255, 136, 0.14); color: var(--secondary); }
 .fmt.cs { background: rgba(255, 107, 53, 0.16); color: var(--accent); }
+.fmt.wd { background: rgba(43, 108, 255, 0.18); color: #6ea8ff; }
 .txt { font-size: 13px; line-height: 1.35; }
 .sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
 
