@@ -79,23 +79,38 @@ export function renderPrompt(prompt, values = {}) {
   return { text: out, missing, changed }
 }
 
+/** 变量项 → { name, label, required, type, options }，兼容纯字符串写法（提示词提取结果） */
+export function toVarSpec(item) {
+  if (typeof item === 'string') return { name: item.trim(), label: item.trim(), required: true, type: 'text', options: [] }
+  if (!item || typeof item !== 'object') return null
+  const name = String(item.name ?? '').trim()
+  if (!name) return null
+  return {
+    name,
+    label: String(item.label || name).trim() || name,
+    required: item.required === undefined ? true : !!item.required,
+    type: String(item.type || 'text').toLowerCase(),
+    options: Array.isArray(item.options) ? item.options.map(String) : []
+  }
+}
+
 /**
  * 校验填写结果
- * @param {string[]} names 提示词中的变量名
+ * @param {Array<string|{name:string,label?:string,required?:boolean}>} names 变量清单
  * @param {Record<string,string>} values
  * @returns {string} 错误文案；空串代表通过
  */
 export function validateVars(names, values = {}) {
-  const list = Array.isArray(names) ? names : []
+  const list = (Array.isArray(names) ? names : []).map(toVarSpec).filter(Boolean)
   const src = values && typeof values === 'object' ? values : {}
-  const empty = list.filter((n) => String(src[n] ?? '').trim() === '')
+  const empty = list.filter((v) => v.required && String(src[v.name] ?? '').trim() === '')
   if (!empty.length) return ''
-  return `请填写：${empty.join('、')}`
+  return `请填写：${empty.map((v) => v.label).join('、')}`
 }
 
-/** 变量名列表 → 展示文案，如「单位名称、统计周期」 */
+/** 变量清单 → 展示文案，如「单位名称、统计周期」 */
 export function varsLabel(names) {
-  const list = Array.isArray(names) ? names.filter(Boolean) : []
+  const list = (Array.isArray(names) ? names : []).map(toVarSpec).filter(Boolean).map((v) => v.label)
   if (!list.length) return ''
   return list.length <= 3 ? list.join('、') : `${list.slice(0, 3).join('、')} 等 ${list.length} 个`
 }

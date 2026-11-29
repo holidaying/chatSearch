@@ -6,15 +6,18 @@
  * 恢复缓存与主表格渲染均需直接读写）。
  */
 import { ref, computed } from 'vue'
-import { requestExtraction, mockExtraction } from '@/api/archive'
+import { requestExtraction, mockExtraction, normalizeRecords } from '@/api/archive'
+import { runWorkflow, pollWorkflowTask, workflowRecords } from '@/api/dify'
+import { useModelStore, ensureModels } from '@/composables/useModelStore'
 import { exportXlsx, exportCsv } from '@/utils/excel'
 import { EXTRACT_FIELDS, EXPORT_COLUMNS } from '@/constants/archive'
 import { useToast } from '@/composables/useToast'
 
 export function useArchiveExtract({ roster, match, records }) {
   const { roster: rosterData, detectedKeys, cacheEnabled, saveRecordsCache, resetPhotos } = roster
-  const { apiUrl } = match
+  const { apiUrl, difyWorkflowId } = match
   const { show: showToast } = useToast()
+  const { findModel } = useModelStore()
 
   const extracting = ref(false)
   const extractProgress = ref(0)
@@ -23,10 +26,15 @@ export function useArchiveExtract({ roster, match, records }) {
 
   let extractAbort = null
 
-  // 是否走真实接口：需同时满足「名单就绪」和「API 地址已配置」
-  const useRealApi = computed(() =>
-    rosterData.value.rows.length > 0 && apiUrl.value.trim() !== ''
-  )
+  // 是否走真实提取：名单就绪 + （可用的 Dify 工作流 或 已配置 API 地址）
+  const useRealApi = computed(() => {
+    if (!rosterData.value.rows.length) return false
+    if (apiUrl.value.trim() !== '') return true
+    const id = String(difyWorkflowId?.value || '')
+    if (!id) return false
+    const m = findModel(id)
+    return !!(m && m.enabled && m.provider === 'dify-workflow' && m.apiKey && m.baseUrl)
+  })
 
   /** 名单被整体替换时清空旧的提取结果与进度 */
   function onRosterReplaced() {
@@ -36,9 +44,62 @@ export function useArchiveExtract({ roster, match, records }) {
   }
 
   /**
-   * 提取入口：按钮默认可点击
-   * - 名单就绪 + API 地址有效 → 调用真实大模型接口
-   * - 未上传名单            → 直接灌入模拟轨迹（便于演示/试用）
+   * 解析「接口配置」里绑定的 Dify 工作流。
+   * 未绑定 / 已停用 / 缺密钥 / 类型不符 → 返回 null，由调用方回落后端接口。
+   */
+  function resolveDifyWorkflow() {
+    const id = String(difyWorkflowId?.value || localStorage.getItem('dify_archive_workflow_id') || '')
+    if (!id) return null
+    const m = findModel(id)
+    if (!m || !m.enabled || m.provider !== 'dify-workflow' || !m.apiKey || !m.baseUrl) return null
+    return m
+  }
+
+  /** 名单 → Dify 工作流入参（persons 以 JSON 文本传递，字段与后端接口保持一致） */
+  function buildExtractInputs(persons) {
+    const rows = persons.map((p) => {
+      const o = {}
+      Object.keys(p).forEach((k) => { if (k !== '__index') o[k] = p[k] })
+      return o
+    })
+    return {
+      count: persons.length,
+      persons: JSON.stringify(rows),
+      fields: EXTRACT_FIELDS.join(','),
+      schema: JSON.stringify({ time: '时间', location: '地点', photo: '照片', region: '区域' })
+    }
+  }
+
+  /**
+   * Dify 工作流提取：async 提交 + 轮询，进度按已完成节点数在 5 → 65 之间线性推进。
+   * @returns {Promise<{ok:boolean, records?:Array, error?:string, aborted?:boolean, source?:string}>}
+   */
+  async function extractByDify(cfg, persons) {
+    const signal = extractAbort.signal
+    const onProgress = ({ done = 0, total = 0 } = {}) => {
+      if (total > 0) extractProgress.value = Math.min(65, 5 + Math.round((done / total) * 60))
+    }
+    let r = await runWorkflow({ cfg, inputs: buildExtractInputs(persons), mode: 'async', signal, onProgress })
+    if (r.ok && r.async && r.taskId) {
+      r = await pollWorkflowTask({ cfg, taskId: r.taskId, signal, onProgress })
+    }
+    if (!r.ok) {
+      return { ok: false, aborted: !!r.aborted, error: r.error || 'Dify 工作流执行失败' }
+    }
+    const list = normalizeRecords(workflowRecords(r.outputs))
+    if (!list.length) {
+      return {
+        ok: false,
+        error: 'Dify 工作流执行成功，但未解析到轨迹记录（请确认输出变量为 records / data 数组）'
+      }
+    }
+    return { ok: true, records: list, source: `Dify · ${cfg.name || '工作流'}` }
+  }
+
+  /**
+   * 提取入口：按钮默认可点击，优先级 Dify 工作流 → 后端接口 → 本地模拟
+   * - 名单未就绪            → 直接灌入模拟轨迹（便于演示/试用）
+   * - 已绑定 Dify 工作流    → 走工作流；失败且配了接口则回落接口
    * - 接口调用失败          → 展示错误并提供「使用本地模拟数据」降级入口
    */
   async function runExtract() {
@@ -50,9 +111,12 @@ export function useArchiveExtract({ roster, match, records }) {
       return
     }
 
-    // API 地址为空时，无法调真实接口，同样走模拟数据
-    if (!apiUrl.value.trim()) {
-      runMockExtract({ silent: false, reason: '未配置 API 地址，已载入模拟轨迹数据' })
+    await ensureModels().catch(() => {})
+    const wf = resolveDifyWorkflow()
+
+    // Dify 未绑定且 API 地址为空时，无法调真实接口，同样走模拟数据
+    if (!wf && !apiUrl.value.trim()) {
+      runMockExtract({ silent: false, reason: '未绑定 Dify 工作流且未配置 API 地址，已载入模拟轨迹数据' })
       return
     }
 
@@ -72,12 +136,28 @@ export function useArchiveExtract({ roster, match, records }) {
     })
 
     try {
-      const res = await requestExtraction({
-        apiUrl: apiUrl.value,
-        persons,
-        fields: EXTRACT_FIELDS,
-        signal: extractAbort.signal
-      })
+      let res = null
+      if (wf) {
+        res = await extractByDify(wf, persons)
+        // 用户主动中断则不再回落，直接按「已取消」处理
+        if (!res.ok && !res.aborted && apiUrl.value.trim()) {
+          showToast(`Dify 工作流未成功（${res.error}），已改走接口提取`, 'info')
+          extractProgress.value = 40
+          res = await requestExtraction({
+            apiUrl: apiUrl.value,
+            persons,
+            fields: EXTRACT_FIELDS,
+            signal: extractAbort.signal
+          })
+        }
+      } else {
+        res = await requestExtraction({
+          apiUrl: apiUrl.value,
+          persons,
+          fields: EXTRACT_FIELDS,
+          signal: extractAbort.signal
+        })
+      }
 
       // 进度条推进到 70%（真实请求已完成）
       extractProgress.value = 70
@@ -101,7 +181,7 @@ export function useArchiveExtract({ roster, match, records }) {
       processedCount.value = persons.length
       records.value = enriched
       resetPhotos()
-      showToast(`提取完成，共 ${enriched.length} 条轨迹记录`, 'success')
+      showToast(`${res.source ? res.source + ' 提取' : '提取'}完成，共 ${enriched.length} 条轨迹记录`, 'success')
       if (cacheEnabled.value) saveRecordsCache(enriched)
     } catch (e) {
       extractError.value = e?.message || String(e)

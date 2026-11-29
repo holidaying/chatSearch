@@ -11,6 +11,8 @@ export function useMatchTest() {
   const { show: showToast } = useToast()
 
   const apiUrl = ref(localStorage.getItem('archive_api_url') || DEFAULT_API_URL)
+  /** 轨迹要素提取绑定的 Dify 工作流模型 ID；空串 = 不启用，回落后端接口 / 演示数据 */
+  const difyWorkflowId = ref(localStorage.getItem('dify_archive_workflow_id') || '')
   const apiError = ref('')
   const apiOk = ref(false)
   const testing = ref(false)
@@ -47,5 +49,10 @@ export function useMatchTest() {
     apiOk.value = false
   })
 
-  return { apiUrl, apiError, apiOk, testing, testApi }
+  // Dify 工作流绑定只存 localStorage（轨迹页与提取流程的唯一真源，允许解绑写空串）
+  watch(difyWorkflowId, (v) => {
+    localStorage.setItem('dify_archive_workflow_id', v || '')
+  })
+
+  return { apiUrl, difyWorkflowId, apiError, apiOk, testing, testApi }
 }

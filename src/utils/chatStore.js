@@ -35,7 +35,9 @@ export const DEFAULT_SETTINGS = {
   thinkingDefault: true,
   model: 'local-demo',
   /** 当前选中的自定义模型 ID；空串 = 使用内置演示 / 后端接口默认模型 */
-  modelId: ''
+  modelId: '',
+  /** 融合查询绑定的 Dify 工作流模型 ID；空串 = 不启用（走演示数据） */
+  difyQueryWorkflowId: ''
 }
 
 let idSeq = 0
@@ -121,6 +123,12 @@ export async function saveSettings(patch) {
   try {
     if (next.chatApiUrl) localStorage.setItem('chat_api_url', next.chatApiUrl)
     if (next.agentApiUrl) localStorage.setItem('agent_api_url', next.agentApiUrl)
+    // Dify 融合查询工作流绑定：允许解绑（写空串），查询页跨页面读取
+    if (next.difyQueryWorkflowId !== undefined) {
+      localStorage.setItem('dify_query_workflow_id', next.difyQueryWorkflowId || '')
+    }
+    // 人员轨迹的 Dify 工作流只以 localStorage.dify_archive_workflow_id 为准，
+    // 由轨迹页配置面板写入，避免与这里的 settings 快照互相覆盖。
   } catch (e) {
     console.warn('[chatStore] 写入 localStorage 失败:', e)
   }
@@ -144,6 +152,10 @@ export function createSessionRecord(seed = {}) {
     pinned: !!seed.pinned,
     /** 智能体提示词 {{变量}} 的填写结果，随会话保存，切回会话时无需重填 */
     agentVariables: seed.agentVariables && typeof seed.agentVariables === 'object' ? { ...seed.agentVariables } : {},
+    /** Dify 会话 ID（多轮上下文由 Dify 侧维护），空串 = 尚未建立会话 */
+    difyConversationId: seed.difyConversationId || '',
+    /** Dify user 标识，会话内保持稳定，便于 Dify 侧审计与限流 */
+    difyUser: seed.difyUser || '',
     createdAt: seed.createdAt || now,
     updatedAt: seed.updatedAt || now,
     messageCount: seed.messageCount || 0,

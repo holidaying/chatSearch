@@ -270,7 +270,7 @@ function handleLogout() {
   position: sticky;
   top: 0;
   z-index: 300;
-  min-height: 56px;
+  min-height: var(--nav-h, 56px);
 }
 .navbar-left {
   display: flex;

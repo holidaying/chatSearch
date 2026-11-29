@@ -29,6 +29,19 @@
     <input v-model.trim="form.hubApiUrl" placeholder="/hub-api" />
   </label>
   <label class="field">
+    <span>融合查询工作流</span>
+    <!-- :key 选项列表变化时重建 select：原生 select 的 v-model 只在挂载时同步值，
+         冷启动时模型列表晚于面板渲染，会导致已保存的绑定回显为空 -->
+    <select v-model="form.difyQueryWorkflowId" :key="wfOptionsKey">
+      <option value="">不使用（页面演示数据）</option>
+      <option v-for="w in difyWorkflows" :key="w.id" :value="w.id" v-text="w.name" />
+    </select>
+  </label>
+  <p v-if="!difyWorkflows.length" class="desc">
+    未检测到可用的「Dify 工作流」配置。请在右上角头像菜单「设置大模型」中新增一条：类型选 Dify 工作流，
+    地址填 http://Dify主机/v1，密钥填 app- 开头的 API Key，保存后回到此处选择即可让融合查询走 Dify 编排。
+  </p>
+  <label class="field">
     <span>默认模型</span>
     <input v-model.trim="form.model" placeholder="local-demo" />
   </label>
@@ -56,9 +69,11 @@
  * 数据源与智能体拉取接口设置面板（纯内容，不含触发按钮与定位）
  * 由聊天页齿轮弹层与导航栏用户下拉菜单共用，字段与保存逻辑保持单一来源。
  */
-import { reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { requestListSessions, DEFAULT_CHAT_API_URL } from '@/api/chat'
 import { requestListAgents, requestHubAgents, DEFAULT_AGENT_API_URL, DEFAULT_HUB_API_URL } from '@/api/agent'
+import { useModelStore, ensureModels } from '@/composables/useModelStore'
+import { loadSettings } from '@/utils/chatStore'
 
 const props = defineProps({
   settings: { type: Object, required: true },
@@ -70,6 +85,26 @@ const emit = defineEmits(['save', 'cancel'])
 const probing = ref(false)
 const result = ref(null)
 const form = reactive({ ...props.settings })
+
+const { modelState } = useModelStore()
+/** 可作为融合查询编排后端的 Dify 工作流（已启用且已填密钥） */
+const difyWorkflows = computed(() =>
+  modelState.list.filter((m) => m.provider === 'dify-workflow' && m.enabled && m.apiKey)
+)
+/** 选项集合指纹，用于在模型列表异步就绪后强制重建 select 以回显绑定值 */
+const wfOptionsKey = computed(() => difyWorkflows.value.map((w) => w.id).join(','))
+
+onMounted(async () => {
+  ensureModels()
+  // 导航栏在 /query 等页面不会触发 initChat，settings 单例可能仍是初始值；
+  // 打开面板时主动读取已持久化的设置，保证「融合查询工作流」等字段能正确回显。
+  const saved = await loadSettings().catch(() => null)
+  if (saved) Object.assign(form, saved)
+  // 与 QueryView 的取值口径保持一致：设置库里没有时以 localStorage 镜像兜底
+  if (!form.difyQueryWorkflowId) {
+    form.difyQueryWorkflowId = localStorage.getItem('dify_query_workflow_id') || ''
+  }
+})
 
 // 外部重新打开或设置变更时同步表单，避免残留上次未保存的编辑
 watch(
@@ -123,7 +158,14 @@ function save() {
   background: rgba(4, 8, 18, 0.75); border: 1px solid rgba(0, 212, 255, 0.18);
   color: var(--text-primary); font-family: 'JetBrains Mono', Consolas, monospace; font-size: 12.2px;
 }
+.field select {
+  width: 100%; height: 32px; padding: 0 8px; border-radius: 8px; outline: none; cursor: pointer;
+  background: rgba(4, 8, 18, 0.75); border: 1px solid rgba(0, 212, 255, 0.18);
+  color: var(--text-primary); font-family: inherit; font-size: 12.2px;
+}
+.field select option { background: #080c18; color: var(--text-primary); }
 .field input:focus { border-color: var(--primary); }
+.field select:focus { border-color: var(--primary); }
 .check { display: flex; align-items: center; gap: 7px; font-size: 12.2px; color: var(--text-secondary); margin-bottom: 12px; cursor: pointer; }
 .check input { accent-color: var(--primary); }
 .result {

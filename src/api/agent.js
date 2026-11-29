@@ -55,6 +55,74 @@ function extractArray(payload) {
 const str = (v, d = '') => (v === undefined || v === null ? d : String(v))
 const arr = (v) => (Array.isArray(v) ? v.map(String) : [])
 
+// ============ 运行时路由（中枢 agent_info.config） ============
+
+/** 缺省运行时：沿用本系统现有的大模型配置链路 */
+const OPENAI_RUNTIME = { kind: 'openai' }
+const APP_TYPES = ['chat', 'agent', 'completion', 'workflow']
+const RESPONSE_MODES = ['streaming', 'blocking', 'async']
+
+/** declare 支持 ["a","b"] 与 [{name,label,required,type}] 两种写法 */
+function normalizeDeclare(list) {
+  if (!Array.isArray(list)) return []
+  return list
+    .map((it) => {
+      if (typeof it === 'string') return { name: it.trim(), label: it.trim(), required: true, type: 'text', options: [] }
+      if (!it || typeof it !== 'object') return null
+      const name = str(it.name || it.key || it.variable).trim()
+      if (!name) return null
+      return {
+        name,
+        label: str(it.label || it.title || name).trim() || name,
+        required: it.required === undefined || it.required === null ? true : !!it.required,
+        type: ['text', 'textarea', 'number', 'select', 'date'].includes(String(it.type || '').toLowerCase())
+          ? String(it.type).toLowerCase() : 'text',
+        options: Array.isArray(it.options) ? it.options.map(String) : []
+      }
+    })
+    .filter(Boolean)
+}
+
+/**
+ * 解析中枢下发的 config（JSON 字符串或对象），决定该智能体走哪条运行时。
+ * 任何解析失败、缺关键字段、runtime 非 dify 的情况一律回落 { kind:'openai' }，
+ * 保证「后端配了脏数据也不会让智能体点不进会话」。
+ * @param {string|Object} raw agent_info.config
+ */
+export function parseRuntime(raw) {
+  if (raw === undefined || raw === null || raw === '') return { ...OPENAI_RUNTIME }
+  let cfg = raw
+  if (typeof cfg === 'string') {
+    const s = cfg.trim()
+    if (!s) return { ...OPENAI_RUNTIME }
+    try { cfg = JSON.parse(s) } catch (e) { return { ...OPENAI_RUNTIME } }
+  }
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return { ...OPENAI_RUNTIME }
+
+  const kind = String(cfg.runtime || cfg.kind || '').trim().toLowerCase()
+  if (kind !== 'dify') return { ...OPENAI_RUNTIME }
+
+  const apiBaseUrl = str(cfg.apiBaseUrl || cfg.baseUrl || cfg.api_base_url).trim().replace(/\/+$/, '')
+  const apiKey = str(cfg.apiKey || cfg.api_key).trim()
+  // 地址或密钥缺失时不认为它是可用的 Dify 智能体，直接回落
+  if (!apiBaseUrl || !apiKey) return { ...OPENAI_RUNTIME }
+
+  const appTypeRaw = String(cfg.appType || cfg.app_type || '').trim().toLowerCase()
+  const appType = APP_TYPES.includes(appTypeRaw) ? appTypeRaw : 'chat'
+  const modeRaw = String(cfg.responseMode || cfg.response_mode || '').trim().toLowerCase()
+
+  return {
+    kind: 'dify',
+    appType,
+    apiBaseUrl,
+    apiKey,
+    responseMode: RESPONSE_MODES.includes(modeRaw) ? modeRaw : (appType === 'workflow' ? 'blocking' : 'streaming'),
+    inputs: (cfg.inputs && typeof cfg.inputs === 'object' && !Array.isArray(cfg.inputs)) ? { ...cfg.inputs } : {},
+    declare: normalizeDeclare(cfg.declare || cfg.variables || cfg.vars),
+    user: str(cfg.user || cfg.difyUser).trim()
+  }
+}
+
 export function normalizeAgent(raw, opts = {}) {
   if (!raw || typeof raw !== 'object') return null
   const id = str(raw.id || raw.agent_id || raw.agentId)
@@ -84,6 +152,8 @@ export function normalizeAgent(raw, opts = {}) {
     enabled,
     /** 'builtin' = 本系统通用智能体；'hub' = 中枢管理系统「智能体管理」下发 */
     source: raw.source === 'hub' ? 'hub' : 'builtin',
+    /** 运行时路由：来自中枢 agent_info.config，缺省 { kind:'openai' } 走现有大模型配置 */
+    runtime: parseRuntime(raw.config ?? raw.agentConfig ?? raw.agent_config),
     order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : 100
   }
 }

@@ -18,7 +18,7 @@
               class="vars-chip"
               :class="{ todo: varsFilled < agentVars.length }"
               type="button"
-              title="填写智能体提示词变量，填写结果会替换进系统提示词后再送给大模型"
+              :title="varsTip"
               @click="openVars"
             >提示词变量 {{ varsFilled }}/{{ agentVars.length }}</button>
           </p>
@@ -96,7 +96,6 @@ import ExportMenu from './ExportMenu.vue'
 import ChatSettings from './ChatSettings.vue'
 import { useChatStore } from '@/composables/useChatStore'
 import { useAgentVars } from '@/composables/useAgentVars'
-import { extractVars } from '@/utils/promptVars'
 import { copyText, safeFileName } from '@/utils/markdown'
 import { exportSessionDocx } from '@/utils/word'
 
@@ -117,14 +116,17 @@ const listRef = ref(null)
 const composerRef = ref(null)
 const tip = ref('')
 
-const { openVarsDialog } = useAgentVars()
+const { openVarsDialog, varSpecs } = useAgentVars()
 
-/** 当前智能体提示词里的 {{变量}} 及已填写数量 */
-const agentVars = computed(() => (agent.value?.systemPrompt ? extractVars(agent.value.systemPrompt) : []))
+/** 当前智能体需填写的变量名（提示词 {{变量}} ∪ 中枢 declare / Dify inputs） */
+const agentVars = computed(() => varSpecs(agent.value).map((v) => v.name))
 const varsFilled = computed(() => {
   const saved = session.value?.agentVariables || {}
   return agentVars.value.filter((n) => String(saved[n] ?? '').trim()).length
 })
+const varsTip = computed(() => (agent.value?.runtime?.kind === 'dify'
+  ? '填写 Dify 应用的输入变量，随本次请求的 inputs 一并发送'
+  : '填写智能体提示词变量，填写结果会替换进系统提示词后再送给大模型'))
 
 function openVars() {
   if (!session.value || !agent.value) {

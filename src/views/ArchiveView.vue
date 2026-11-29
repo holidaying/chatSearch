@@ -38,6 +38,7 @@
           <div class="config-side">
             <ApiConfigPanel
               v-model="apiUrl"
+              v-model:dify-workflow-id="difyWorkflowId"
               :api-error="apiError"
               :api-ok="apiOk"
               :testing="testing"
@@ -205,7 +206,7 @@ const {
   handleFile, restoreCache, clearCache, markPhoto, photoState,
   startPhotoWatchdog, stopPhotoWatchdog
 } = rosterStore
-const { apiUrl, apiError, apiOk, testing, testApi } = matchStore
+const { apiUrl, difyWorkflowId, apiError, apiOk, testing, testApi } = matchStore
 const {
   extracting, extractProgress, processedCount, extractError, useRealApi,
   runExtract, runMockExtract, doExportXlsx, doExportCsv, abort

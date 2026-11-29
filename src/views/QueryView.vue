@@ -234,6 +234,9 @@ import { ref, computed, onMounted, watch } from 'vue'
 import AppHeader from '@/components/AppHeader.vue'
 import { mockData, mockApi } from '@/data/mockData'
 import { DATA_MODULES } from '@/constants/modules'
+import { runWorkflow, mapWorkflowToResults } from '@/api/dify'
+import { loadSettings } from '@/utils/chatStore'
+import { useModelStore, ensureModels } from '@/composables/useModelStore'
 
 const emit = defineEmits(['search-done'])
 
@@ -334,25 +337,92 @@ function resetFilters() {
 }
 
 // 查询
+const { findModel } = useModelStore()
+
+/** blocking 模式下 Dify 侧较慢时前端兜底中断（Nginx 通常 60s 超时） */
+const DIFY_QUERY_TIMEOUT = 25000
+
+/**
+ * 解析「数据源设置」里绑定的 Dify 融合查询工作流。
+ * 未绑定 / 配置不全（停用、缺密钥、类型不符）一律返回 null，由调用方回落演示数据。
+ */
+async function resolveQueryWorkflow() {
+  try {
+    await ensureModels()
+    const settings = await loadSettings()
+    const id = String(settings.difyQueryWorkflowId || localStorage.getItem('dify_query_workflow_id') || '')
+    if (!id) return null
+    const m = findModel(id)
+    if (!m || !m.enabled || m.provider !== 'dify-workflow' || !m.apiKey || !m.baseUrl) return null
+    return m
+  } catch (e) {
+    console.warn('[QueryView] 读取 Dify 工作流配置失败:', e)
+    return null
+  }
+}
+
+/** 检索条件 → Dify 工作流入参（只送非空变量，避免必填校验把空串判为未填） */
+function buildWorkflowInputs(keyword) {
+  const inputs = { query: keyword, keyword, level: selectedLevel.value }
+  if (/^\d{17}[\dXx]$/.test(keyword)) inputs.idcard = keyword
+  else if (/^1\d{10}$/.test(keyword)) inputs.phone = keyword
+  else inputs.name = keyword
+  if (selectedSources.value.length) inputs.sources = selectedSources.value.join(',')
+  if (selectedCategories.value.length) inputs.categories = selectedCategories.value.join(',')
+  return inputs
+}
+
 const handleSearch = async () => {
   if (!searchKeyword.value) return
   searching.value = true
+  const keyword = searchKeyword.value.trim()
+  let results = null
+  let workflowName = ''
+
+  const wf = await resolveQueryWorkflow()
+  if (wf) {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), DIFY_QUERY_TIMEOUT)
+    try {
+      const r = await runWorkflow({
+        cfg: wf,
+        inputs: buildWorkflowInputs(keyword),
+        mode: 'blocking',
+        signal: ctrl.signal
+      })
+      if (r.ok && r.outputs) {
+        results = mapWorkflowToResults(r.outputs)
+        workflowName = wf.name
+      } else {
+        console.warn('[QueryView] Dify 融合查询工作流未成功，回落演示数据：', r.error)
+      }
+    } catch (e) {
+      console.warn('[QueryView] Dify 融合查询工作流异常，回落演示数据：', e)
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   try {
-    const result = await mockApi.query(searchKeyword.value)
-    await new Promise(r => setTimeout(r, 100))
-    const isDataset2 = result.data.datasetId === 2
-    const results = DATA_MODULES.map((m) => ({
-      title: m.title,
-      icon: m.icon,
-      data: (isDataset2 ? mockData[`${m.key}2`] : mockData[m.key]).data
-    }))
+    if (!results) {
+      const result = await mockApi.query(keyword)
+      await new Promise(r => setTimeout(r, 100))
+      const isDataset2 = result.data.datasetId === 2
+      results = DATA_MODULES.map((m) => ({
+        title: m.title,
+        icon: m.icon,
+        data: (isDataset2 ? mockData[`${m.key}2`] : mockData[m.key]).data
+      }))
+    }
     addHistory(results.length)
 
     // 通知父组件（TabLayout）创建新 Tab
     emit('search-done', {
-      keyword: searchKeyword.value,
+      keyword,
       results,
-      sources: [...selectedSources.value]
+      sources: [...selectedSources.value],
+      demo: !workflowName,
+      workflow: workflowName
     })
   } catch (e) {
     console.error('Search failed:', e)

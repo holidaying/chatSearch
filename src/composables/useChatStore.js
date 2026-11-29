@@ -26,7 +26,8 @@ import {
   createSessionRecord,
   createMessageRecord,
   deriveTitle,
-  derivePreview
+  derivePreview,
+  DEFAULT_SETTINGS
 } from '@/utils/chatStore'
 import {
   requestListSessions,
@@ -50,6 +51,8 @@ import {
   DEFAULT_HUB_API_URL
 } from '@/api/agent'
 import { callProvider } from '@/api/provider'
+import { isDifyProvider } from '@/utils/modelStore'
+import { callDifyAgent } from '@/api/dify'
 import { useModelStore } from './useModelStore'
 import { useAgentStore } from './useAgentStore'
 import { pendingVars, openVarsDialog, closeVarsDialog } from './useAgentVars'
@@ -75,15 +78,8 @@ const state = reactive({
   agents: [],
   /** 业务智能体拉取失败的原因；通用智能体（本地维护）不受影响 */
   agentsError: '',
-  settings: {
-    dataMode: 'local',
-    chatApiUrl: '',
-    agentApiUrl: '',
-    hubApiUrl: '',
-    thinkingDefault: true,
-    model: 'local-demo',
-    modelId: ''
-  }
+  // 与持久化默认值同源，避免新增字段（如 difyQueryWorkflowId）在未触发 initChat 的页面缺项
+  settings: { ...DEFAULT_SETTINGS }
 })
 
 let abortCtrl = null
@@ -555,7 +551,11 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
 
   // 已选用自定义模型 → 记录真实模型名，否则沿用设置里的内置标识
   const cfg = currentModel.value
-  const modelTag = cfg ? `${cfg.name} · ${cfg.model}` : state.settings.model
+  // 中枢 config 指定了 Dify 应用的智能体：完全绕开「设置模型」，用下发的地址与密钥
+  const difyAgent = activeAgent.value?.runtime?.kind === 'dify' ? activeAgent.value.runtime : null
+  const modelTag = difyAgent
+    ? `Dify · ${difyAgent.appType === 'workflow' ? '工作流' : '智能体'}`
+    : cfg ? `${cfg.name} · ${cfg.model}` : state.settings.model
   const draftSeed = createMessageRecord({
     sessionId, role: 'assistant', content: '', reasoning: '', status: 'streaming',
     model: modelTag
@@ -572,23 +572,55 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
   abortCtrl = new AbortController()
   const signal = abortCtrl.signal
   const startedAt = Date.now()
-  const context = buildContext()
+  // Dify 应用的 system 提示词、变量与上下文都在 Dify 侧配置/维护（靠 conversation_id 续聊），
+  // 前端再拼一份 messages 既无效也会与 Dify 侧重复，因此只送本轮用户输入。
+  const useDify = !!difyAgent || (!!cfg && isDifyProvider(cfg.provider))
+  const context = useDify
+    ? [{ role: 'user', content, images }]
+    : buildContext()
 
   /** 流式回调：只改内存，不做持久化 */
   const onReasoning = (_chunk, full) => { draft.reasoning = full }
   const onDelta = (_chunk, full) => { draft.content = full }
 
   try {
-    if (cfg && !cfg.apiKey) {
+    if (difyAgent) {
+      // 中枢指定的 Dify 智能体 / 工作流：提示词、模型与上下文均在 Dify 应用侧维护，
+      // 失败时直接呈现错误气泡，绝不回落演示数据（否则现场会把演示内容当成真实结论）。
+      const res = await callDifyAgent({
+        runtime: difyAgent,
+        query: content || '请分析以下图片',
+        inputs: { ...(session?.agentVariables || {}) },
+        conversationId: session?.difyConversationId || '',
+        signal, onDelta, onReasoning
+      })
+      // 多轮依赖 conversation_id，首轮返回后写回会话头，后续追问自动续接
+      if (res.conversationId && session && session.difyConversationId !== res.conversationId) {
+        session.difyConversationId = res.conversationId
+      }
+      if (res.aborted) draft.status = 'aborted'
+      else if (!res.ok) {
+        draft.status = 'error'
+        draft.error = res.error || 'Dify 智能体调用失败'
+        state.error = draft.error
+      } else if (res.images?.length) {
+        draft.images = res.images
+      }
+    } else if (cfg && !cfg.apiKey) {
       // 缺密钥直接短路，避免无意义的跨域请求
       draft.status = 'error'
       draft.error = `「${cfg.name}」尚未填写 API Key，请在右上角头像菜单的「设置大模型」中补全后再发送。`
       state.error = draft.error
     } else if (cfg) {
-      // 直连用户配置的模型端点（OpenAI 兼容 / Anthropic）
+      // 直连用户配置的模型端点（OpenAI 兼容 / Anthropic / Dify，Dify 由 provider.js 委派 dify.js）
       const res = await callProvider({
-        cfg, messages: context, thinking, signal, onDelta, onReasoning
+        cfg, messages: context, thinking, signal, onDelta, onReasoning,
+        conversationId: useDify ? (session?.difyConversationId || '') : undefined
       })
+      // Dify 多轮依赖 conversation_id，首轮返回后写回会话头，后续追问自动续接
+      if (useDify && res.conversationId && session && session.difyConversationId !== res.conversationId) {
+        session.difyConversationId = res.conversationId
+      }
       if (res.aborted) draft.status = 'aborted'
       else if (!res.ok) {
         draft.status = 'error'

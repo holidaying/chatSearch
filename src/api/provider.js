@@ -10,7 +10,8 @@
  *
  * ⚠️ 浏览器直连受目标服务 CORS 策略限制；若被拦截，请把 baseUrl 指向自建的后端代理。
  */
-import { PROVIDERS, ANTHROPIC_VERSION, completionUrl, parseHeaders } from '@/utils/modelStore'
+import { PROVIDERS, ANTHROPIC_VERSION, completionUrl, parseHeaders, isDifyProvider } from '@/utils/modelStore'
+import { callDifyChat } from './dify'
 
 // ============ 消息转换 ============
 
@@ -81,7 +82,8 @@ function toAnthropicMessages(list) {
 // ============ 请求构造 ============
 
 function buildRequest(cfg, { messages, thinking, stream }) {
-  const provider = cfg.provider === 'anthropic' ? 'anthropic' : 'openai'
+  // 白名单校验：Dify 协议由 callProvider 提前委派 api/dify.js，不应走到这里
+  const provider = PROVIDERS[cfg.provider] ? cfg.provider : 'openai'
   const maxTokens = Number(cfg.maxTokens) > 0 ? Number(cfg.maxTokens) : 2048
   const temperature = Number.isFinite(Number(cfg.temperature)) ? Number(cfg.temperature) : 0.7
   const headers = {
@@ -123,20 +125,33 @@ function buildRequest(cfg, { messages, thinking, stream }) {
 
 // ============ 流式解析 ============
 
+/**
+ * SSE 帧解析。
+ * 回调签名 onPayload(obj, event)：event 取自帧内 `event:` 行，
+ * 无 event 行时回落载荷自身的 type 字段（OpenAI 帧为空串，Anthropic 帧为 content_block_delta 等）。
+ * Dify 的事件类型（message / workflow_finished / error …）必须靠 event 区分，故此处一并解析。
+ */
 async function readSse(resp, onPayload) {
   const reader = resp.body.getReader()
   const decoder = new TextDecoder('utf-8')
   let buf = ''
   let got = false
   const flush = (text) => {
+    let event = ''
     for (const line of text.split('\n')) {
       const l = line.trim()
-      if (!l || !l.startsWith('data:')) continue
+      if (!l) continue
+      if (l.startsWith('event:')) { event = l.slice(6).trim(); continue }
+      if (!l.startsWith('data:')) continue
       const payload = l.slice(5).trim()
       if (!payload || payload === '[DONE]') continue
       let obj = null
       try { obj = JSON.parse(payload) } catch (e) { continue }
-      if (obj) { got = true; onPayload(obj) }
+      if (!obj) continue
+      // Dify 心跳帧，忽略
+      if (event === 'ping' || obj.event === 'ping') continue
+      got = true
+      onPayload(obj, event || String(obj.type || obj.event || ''))
     }
   }
   for (;;) {
@@ -173,6 +188,12 @@ function applyAnthropicDelta(obj, acc) {
   } else if (type === 'message_delta' && obj.delta?.content) {
     acc.content += obj.delta.content
   }
+}
+
+/** 增量帧累加器派发表（Dify 不在此列，由 api/dify.js 独立处理） */
+const DELTA_APPLYERS = {
+  openai: applyOpenAIDelta,
+  anthropic: applyAnthropicDelta
 }
 
 /** 非流式 JSON → 完整内容 */
@@ -226,12 +247,23 @@ async function readErrorBody(resp) {
  * @param {{cfg:Object, messages:Array, thinking?:boolean, stream?:boolean, signal?:AbortSignal,
  *          onDelta?:Function, onReasoning?:Function}} params
  */
-export async function callProvider({ cfg, messages, thinking = false, stream = true, signal, onDelta, onReasoning }) {
+/**
+ * 调用一个已配置的模型
+ * @param {{cfg:Object, messages:Array, thinking?:boolean, stream?:boolean, signal?:AbortSignal,
+ *          onDelta?:Function, onReasoning?:Function, conversationId?:string}} params
+ */
+export async function callProvider({ cfg, messages, thinking = false, stream = true, signal, onDelta, onReasoning, conversationId }) {
   const started = Date.now()
   const empty = { content: '', reasoning: '', images: [] }
   if (!cfg) return { ok: false, ...empty, error: '未选择模型配置' }
   if (!cfg.baseUrl) return { ok: false, ...empty, error: `模型「${cfg.name}」缺少接口地址` }
   if (!cfg.apiKey) return { ok: false, ...empty, error: `模型「${cfg.name}」未填写 API Key` }
+
+  // Dify 走 /chat-messages，请求体与 SSE 事件语义与 OpenAI 完全不同，整体委派给 dify 适配层，
+  // 这样「设置模型」里的连通性测试（probeProvider）也自动支持 Dify。
+  if (isDifyProvider(cfg.provider)) {
+    return callDifyChat({ cfg, messages, stream, signal, onDelta, onReasoning, conversationId })
+  }
 
   const { url, headers, body, provider } = buildRequest(cfg, { messages, thinking, stream })
 
@@ -253,7 +285,7 @@ export async function callProvider({ cfg, messages, thinking = false, stream = t
     }
 
     const acc = { content: '', reasoning: '' }
-    const apply = provider === 'anthropic' ? applyAnthropicDelta : applyOpenAIDelta
+    const apply = DELTA_APPLYERS[provider] || applyOpenAIDelta
     const framed = await readSse(resp, (obj) => {
       const before = { ...acc }
       apply(obj, acc)

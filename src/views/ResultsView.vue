@@ -11,6 +11,7 @@
         <div class="kw-divider"></div>
         <span class="kw-stat"><strong>{{ results.length }}</strong> 个数据模块</span>
         <span class="kw-stat"><strong>{{ totalFields }}</strong> 条数据字段</span>
+        <span v-if="dataBadge" class="kw-badge" :class="{ demo: isDemo }" v-text="dataBadge"></span>
         <div class="kw-actions">
           <button class="kw-btn" @click="exportPDF">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -172,6 +173,14 @@ const results = computed(() => props.resultData.results || [])
 const keyword = computed(() => props.resultData.keyword || '')
 const sources = computed(() => props.resultData.sources || [])
 
+/** 数据来源标注：绑定 Dify 工作流成功 → 工作流名；未绑定或失败回落 → 演示数据 */
+const isDemo = computed(() => props.resultData.demo === true)
+const dataBadge = computed(() => {
+  if (isDemo.value) return '演示数据'
+  const name = String(props.resultData.workflow || '').trim()
+  return name ? `Dify · ${name}` : ''
+})
+
 const expandedCard = computed(() => {
   const collapsed = collapsedCards.value
   return new Set(results.value.map(c => c.title).filter(t => !collapsed.has(t)))
@@ -261,10 +270,10 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-/* ── 页面（fixed 浮层，覆盖搜索内容） ── */
+/* ── 页面（fixed 浮层，覆盖搜索内容；导航栏 z-index 更高，故从其下方起始） ── */
 .results-page {
   position: fixed;
-  inset: 0;
+  inset: var(--nav-h, 56px) 0 0 0;
   z-index: 1;
   display: flex;
   flex-direction: column;
@@ -295,6 +304,11 @@ onUnmounted(() => {
 .kw-divider { width: 1px; height: 22px; background: rgba(0,212,255,0.2); }
 .kw-stat { font-size: 13px; color: var(--text-secondary); }
 .kw-stat strong { color: var(--primary); font-size: 16px; font-weight: 700; margin-right: 3px; }
+.kw-badge {
+  padding: 2px 10px; border-radius: 999px; font-size: 11.5px; white-space: nowrap;
+  color: #c4a1ff; background: rgba(150, 90, 255, 0.14); border: 1px solid rgba(150, 90, 255, 0.36);
+}
+.kw-badge.demo { color: #FFD166; background: rgba(255, 209, 102, 0.1); border-color: rgba(255, 209, 102, 0.34); }
 .kw-actions { margin-left: auto; display: flex; gap: 10px; }
 .kw-btn {
   display: inline-flex;

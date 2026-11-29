@@ -49,14 +49,14 @@ function closeTab(id) {
   }
 }
 
-function onSearchDone({ keyword, results, sources }) {
+function onSearchDone({ keyword, results, sources, demo = false, workflow = '' }) {
   const id = `tab-result_${Date.now()}`
   const tab = {
     id,
     type: 'result',
     label: keyword,
     count: results.length,
-    data: { keyword, results, sources }
+    data: { keyword, results, sources, demo, workflow }
   }
   const existIdx = tabs.value.findIndex(t => t.label === keyword && t.type === 'result')
   if (existIdx !== -1) {

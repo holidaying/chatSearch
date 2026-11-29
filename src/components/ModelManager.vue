@@ -13,7 +13,7 @@
               </span>
               <div>
                 <h3>模型配置</h3>
-                <p>支持 OpenAI 兼容与 Anthropic 两种协议，配置后可在聊天框直接切换</p>
+                <p v-text="headTip" />
               </div>
             </div>
             <button class="mm-x" type="button" title="关闭" @click="close">
@@ -33,7 +33,7 @@
               <article v-for="m in modelState.list" :key="m.id" class="mm-item" :class="{ off: !m.enabled, cur: m.id === modelState.activeId }">
                 <div class="mm-row1">
                   <span class="mm-name">{{ m.name }}</span>
-                  <span class="mm-tag" :class="m.provider">{{ m.provider === 'anthropic' ? 'Anthropic' : 'OpenAI' }}</span>
+                  <span class="mm-tag" :class="m.provider" v-text="providerLabel(m.provider)" />
                   <span v-if="m.id === modelState.activeId" class="mm-tag cur">当前使用</span>
                   <span v-if="m.thinking" class="mm-badge" title="支持思考模式">思考</span>
                   <span v-if="m.vision" class="mm-badge" title="支持图片输入">识图</span>
@@ -74,37 +74,61 @@
                 <label class="mm-f">
                   <span>协议格式</span>
                   <select v-model="form.provider" class="mm-i" @change="onProviderChange">
-                    <option value="openai">OpenAI 兼容</option>
-                    <option value="anthropic">Anthropic</option>
+                    <option v-for="p in providerList" :key="p.value" :value="p.value" v-text="p.label" />
                   </select>
                 </label>
                 <label class="mm-f">
                   <span>模型名称（自定义）</span>
                   <input v-model="form.name" class="mm-i" placeholder="如：DeepSeek 线上" maxlength="40" />
                 </label>
-                <label class="mm-f">
+                <label v-if="!isDify" class="mm-f">
                   <span>模型标识</span>
                   <input v-model="form.model" class="mm-i font-mono" :placeholder="providerHint.model" maxlength="80" />
+                </label>
+                <label v-else class="mm-f">
+                  <span>应用类型</span>
+                  <select v-model="form.appType" class="mm-i">
+                    <option value="chat">对话 / Chatbot</option>
+                    <option value="agent">智能体 / Agent</option>
+                    <option value="completion">文本生成 / Completion</option>
+                    <option value="workflow">工作流 / Workflow</option>
+                  </select>
                 </label>
                 <label class="mm-f">
                   <span>接口地址 baseUrl</span>
                   <input v-model="form.baseUrl" class="mm-i font-mono" :placeholder="providerHint.baseUrl" maxlength="200" />
                 </label>
                 <label class="mm-f span2">
-                  <span>API Key</span>
+                  <span v-text="isDify ? 'Dify API Key（app- 开头）' : 'API Key'" />
                   <div class="mm-key">
-                    <input v-model="form.apiKey" class="mm-i font-mono" :type="showKey ? 'text' : 'password'" placeholder="sk-…" autocomplete="off" spellcheck="false" />
+                    <input v-model="form.apiKey" class="mm-i font-mono" :type="showKey ? 'text' : 'password'" :placeholder="providerHint.apiKey" autocomplete="off" spellcheck="false" />
                     <button class="mm-btn" type="button" @click="showKey = !showKey">{{ showKey ? '隐藏' : '显示' }}</button>
                   </div>
                 </label>
-                <label class="mm-f">
-                  <span>Temperature</span>
-                  <input v-model.number="form.temperature" class="mm-i" type="number" step="0.1" min="0" max="2" />
-                </label>
-                <label class="mm-f">
-                  <span>最大输出 Tokens</span>
-                  <input v-model.number="form.maxTokens" class="mm-i" type="number" step="1" min="1" max="128000" />
-                </label>
+                <template v-if="!isDify">
+                  <label class="mm-f">
+                    <span>Temperature</span>
+                    <input v-model.number="form.temperature" class="mm-i" type="number" step="0.1" min="0" max="2" />
+                  </label>
+                  <label class="mm-f">
+                    <span>最大输出 Tokens</span>
+                    <input v-model.number="form.maxTokens" class="mm-i" type="number" step="1" min="1" max="128000" />
+                  </label>
+                </template>
+                <template v-else>
+                  <label class="mm-f">
+                    <span>响应模式</span>
+                    <select v-model="form.responseMode" class="mm-i">
+                      <option value="streaming">streaming（流式，聊天推荐）</option>
+                      <option value="blocking">blocking（一次性返回，短任务）</option>
+                      <option value="async">async（异步 + 轮询，长任务）</option>
+                    </select>
+                  </label>
+                  <label class="mm-f">
+                    <span>user 标识（可选）</span>
+                    <input v-model="form.difyUser" class="mm-i font-mono" placeholder="留空则自动生成 znt-xxx" maxlength="60" />
+                  </label>
+                </template>
                 <label class="mm-f span2">
                   <span>附加请求头（可选，每行 k=v）</span>
                   <input v-model="form.headers" class="mm-i font-mono" placeholder="如 X-Token=abc" maxlength="300" />
@@ -113,16 +137,16 @@
 
               <div class="mm-opts">
                 <label class="mm-check"><input v-model="form.enabled" type="checkbox" /> 启用</label>
-                <label class="mm-check"><input v-model="form.thinking" type="checkbox" /> 支持思考模式</label>
-                <label class="mm-check"><input v-model="form.vision" type="checkbox" /> 支持图片输入</label>
+                <template v-if="!isDify">
+                  <label class="mm-check"><input v-model="form.thinking" type="checkbox" /> 支持思考模式</label>
+                  <label class="mm-check"><input v-model="form.vision" type="checkbox" /> 支持图片输入</label>
+                </template>
               </div>
 
               <p class="mm-note">
                 请求地址自动补全为
-                <code class="font-mono">{{ previewUrl }}</code>
-                ；{{ form.provider === 'anthropic'
-                  ? 'Anthropic 会带 x-api-key、anthropic-version 与浏览器直连头。'
-                  : 'OpenAI 兼容协议会带 Authorization: Bearer，思考链依赖模型自身返回 reasoning_content（如 deepseek-reasoner）。' }}
+                <code class="font-mono" v-text="previewUrl" />
+                ；<span v-text="providerNote" />
               </p>
 
               <p v-if="formError" class="mm-err">{{ formError }}</p>
@@ -154,7 +178,7 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { useModelStore } from '@/composables/useModelStore'
-import { maskKey, completionUrl } from '@/utils/modelStore'
+import { maskKey, completionUrl, PROVIDERS, isDifyProvider } from '@/utils/modelStore'
 
 const props = defineProps({ open: { type: Boolean, default: false } })
 const emit = defineEmits(['close', 'change', 'toast'])
@@ -165,23 +189,62 @@ const editing = ref(false)
 const showKey = ref(false)
 const formError = ref('')
 
+const headTip = '支持 OpenAI 兼容 / Anthropic / Dify 智能体 / Dify 工作流，配置后可在聊天框直接切换'
+
 const emptyForm = () => ({
   id: '', name: '', provider: 'openai', baseUrl: '', apiKey: '', model: '',
-  temperature: 0.7, maxTokens: 2048, thinking: false, vision: false, enabled: true, headers: ''
+  temperature: 0.7, maxTokens: 2048, thinking: false, vision: false, enabled: true, headers: '',
+  appType: 'chat', responseMode: 'blocking', difyUser: ''
 })
 const form = reactive(emptyForm())
 
-const providerHint = computed(() => (form.provider === 'anthropic'
-  ? { model: 'claude-3-7-sonnet-latest', baseUrl: 'https://api.anthropic.com/v1' }
-  : { model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com/v1' }))
+const providerList = Object.values(PROVIDERS)
+const providerLabel = (p) => PROVIDERS[p]?.label || (p === 'anthropic' ? 'Anthropic' : 'OpenAI')
+
+const isDify = computed(() => isDifyProvider(form.provider))
+
+const providerHint = computed(() => {
+  if (form.provider === 'dify-workflow') {
+    return { model: '', baseUrl: 'http://dify主机/v1', apiKey: 'app-…' }
+  }
+  if (form.provider === 'dify-chat') {
+    return { model: '', baseUrl: 'http://dify主机/v1', apiKey: 'app-…' }
+  }
+  return form.provider === 'anthropic'
+    ? { model: 'claude-3-7-sonnet-latest', baseUrl: 'https://api.anthropic.com/v1', apiKey: 'sk-…' }
+    : { model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'sk-…' }
+})
+
+const providerNote = computed(() => {
+  if (isDify.value) {
+    return 'Dify 走 Authorization: Bearer app-xxx，地址必须已含 /v1（不会自动补全）；提示词、变量与模型均在 Dify 应用侧配置。'
+  }
+  return form.provider === 'anthropic'
+    ? 'Anthropic 会带 x-api-key、anthropic-version 与浏览器直连头。'
+    : 'OpenAI 兼容协议会带 Authorization: Bearer，思考链依赖模型自身返回 reasoning_content（如 deepseek-reasoner）。'
+})
 
 const previewUrl = computed(() => completionUrl({ baseUrl: form.baseUrl || providerHint.value.baseUrl, provider: form.provider }))
 
+/** 非 Dify 协议的默认地址，切换协议时若仍是默认值则清空，避免误以为配置生效 */
+const KNOWN_DEFAULT_BASES = [
+  'https://api.deepseek.com/v1',
+  'https://dashscope.aliyuncs.com/compatible-mode/v1',
+  'https://api.anthropic.com/v1'
+]
+
 function onProviderChange() {
+  const toDify = isDifyProvider(form.provider)
+  if (toDify) {
+    // 切到 Dify：旧的公开模型服务地址一定不适用，一律清空强制重填
+    if (KNOWN_DEFAULT_BASES.includes(form.baseUrl)) form.baseUrl = ''
+    if (form.responseMode !== 'async') form.responseMode = form.provider === 'dify-workflow' ? 'blocking' : 'streaming'
+    form.appType = form.provider === 'dify-workflow' ? 'workflow' : 'chat'
+    return
+  }
   if (!form.baseUrl) return
   // 仅在地址仍是另一协议的默认值时联动替换，避免覆盖用户手填的代理地址
-  const defaults = ['https://api.deepseek.com/v1', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'https://api.anthropic.com/v1']
-  if (defaults.includes(form.baseUrl)) form.baseUrl = ''
+  if (KNOWN_DEFAULT_BASES.includes(form.baseUrl)) form.baseUrl = ''
 }
 
 const probing = (id) => !!modelState.probes[id]?.pending
@@ -205,7 +268,9 @@ function startEdit(m) {
   Object.assign(form, {
     id: m.id, name: m.name, provider: m.provider, baseUrl: m.baseUrl, apiKey: m.apiKey,
     model: m.model, temperature: m.temperature, maxTokens: m.maxTokens,
-    thinking: m.thinking, vision: m.vision, enabled: m.enabled, headers: m.headers
+    thinking: m.thinking, vision: m.vision, enabled: m.enabled, headers: m.headers,
+    appType: m.appType || (m.provider === 'dify-workflow' ? 'workflow' : 'chat'),
+    responseMode: m.responseMode || 'blocking', difyUser: m.difyUser || ''
   })
   formError.value = ''
   editing.value = true
@@ -314,6 +379,7 @@ function close() {
   color: var(--primary); background: rgba(0, 212, 255, 0.12); border: 1px solid rgba(0, 212, 255, 0.3);
 }
 .mm-tag.anthropic { color: var(--accent); background: rgba(255, 107, 53, 0.12); border-color: rgba(255, 107, 53, 0.34); }
+.mm-tag.dify-chat, .mm-tag.dify-workflow { color: #c4a1ff; background: rgba(150, 90, 255, 0.14); border-color: rgba(150, 90, 255, 0.36); }
 .mm-tag.cur { color: var(--secondary); background: rgba(0, 255, 136, 0.12); border-color: rgba(0, 255, 136, 0.34); }
 .mm-badge { font-size: 10.5px; padding: 2px 6px; border-radius: 5px; color: var(--text-muted); border: 1px dashed rgba(122, 162, 196, 0.4); }
 .mm-acts { margin-left: auto; display: flex; gap: 5px; flex-wrap: wrap; }

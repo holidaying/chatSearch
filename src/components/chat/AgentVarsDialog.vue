@@ -11,8 +11,8 @@
                 </svg>
               </span>
               <div>
-                <h3>填写「{{ varsState.agentName }}」的模板变量</h3>
-                <p>这些值会替换进提示词的 <span class="font-mono" v-text="'{{变量名}}'"></span> 槽位，随系统提示一起发给大模型</p>
+                <h3 v-text="headTitle" />
+                <p v-text="headTip" />
               </div>
             </div>
             <button class="av-x" type="button" title="关闭" @click="dismiss">
@@ -23,17 +23,37 @@
           </header>
 
           <form class="av-body" @submit.prevent="submit">
-            <label v-for="name in varsState.vars" :key="name" class="av-f">
-              <span>{{ name }}</span>
-              <input
-                v-model.trim="varsState.values[name]"
+            <label v-for="v in specs" :key="v.name" class="av-f">
+              <span>
+                <span v-text="v.label" /><span v-if="!v.required" class="av-opt">（选填）</span>
+              </span>
+              <textarea
+                v-if="v.type === 'textarea'"
+                v-model.trim="varsState.values[v.name]"
+                class="av-i av-textarea"
+                :placeholder="`请输入${v.label}`"
+                rows="3"
+                maxlength="2000"
+              />
+              <select
+                v-else-if="v.options.length"
+                v-model.trim="varsState.values[v.name]"
                 class="av-i"
-                :placeholder="`请输入${name}`"
+              >
+                <option value="">请选择</option>
+                <option v-for="o in v.options" :key="o" :value="o" v-text="o" />
+              </select>
+              <input
+                v-else
+                v-model.trim="varsState.values[v.name]"
+                class="av-i"
+                :type="v.type === 'number' ? 'number' : 'text'"
+                :placeholder="`请输入${v.label}`"
                 maxlength="200"
               />
             </label>
 
-            <p v-if="!varsState.vars.length" class="av-empty">该智能体的提示词没有变量槽位，直接开始对话即可。</p>
+            <p v-if="!specs.length" class="av-empty">该智能体没有需要填写的变量，直接开始对话即可。</p>
 
             <p v-if="error" class="av-err">{{ error }}</p>
           </form>
@@ -51,10 +71,10 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useChatStore } from '@/composables/useChatStore'
 import { useAgentVars } from '@/composables/useAgentVars'
-import { validateVars } from '@/utils/promptVars'
+import { validateVars, toVarSpec } from '@/utils/promptVars'
 
 const { saveAgentVars } = useChatStore()
 const { varsState, closeVarsDialog } = useAgentVars()
@@ -62,9 +82,16 @@ const { varsState, closeVarsDialog } = useAgentVars()
 const error = ref('')
 const saving = ref(false)
 
+/** 兼容旧数据：vars 元素可能是字符串，也可能是 {name,label,required,type,options} */
+const specs = computed(() => (varsState.vars || []).map(toVarSpec).filter(Boolean).map((v) => ({ ...v, options: v.options || [] })))
+const headTitle = computed(() => `填写「${varsState.agentName}」的模板变量`)
+const headTip = computed(() => (varsState.dify
+  ? '这些值会作为 Dify 应用的输入变量（inputs）随本次请求发送'
+  : '这些值会替换进提示词的 {{变量名}} 槽位，随系统提示一起发给大模型'))
+
 async function submit() {
   error.value = ''
-  const err = validateVars(varsState.vars, varsState.values)
+  const err = validateVars(specs.value, varsState.values)
   if (err) {
     error.value = err
     return
@@ -118,6 +145,9 @@ function dismiss() {
   color: var(--text-primary); font-family: inherit; font-size: 13px; outline: none;
 }
 .av-i:focus { border-color: var(--primary); }
+.av-opt { color: var(--text-muted); font-size: 11.4px; margin-left: 4px; }
+.av-textarea { resize: vertical; min-height: 66px; line-height: 1.6; padding: 8px 11px; font-family: inherit; }
+select.av-i { appearance: none; cursor: pointer; }
 .av-empty { margin: 0; font-size: 12.5px; color: var(--text-muted); }
 .av-err {
   margin: 0; padding: 8px 12px; border-radius: 8px; font-size: 12.3px;

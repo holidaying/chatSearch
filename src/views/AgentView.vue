@@ -96,6 +96,7 @@
                 <span v-if="varCount(a)" class="cap vars">变量 {{ varCount(a) }}</span>
                 <span v-if="originOf(a)" class="cap" :class="originOf(a).cls">{{ originOf(a).label }}</span>
                 <span v-if="g.key === 'hub'" class="cap hub">中枢下发</span>
+                <span v-if="a.runtime?.kind === 'dify'" class="cap remote" v-text="difyLabel(a)" />
                 <span v-if="usedIds.has(a.id)" class="cap used">已有会话</span>
               </div>
             </article>
@@ -135,7 +136,7 @@ import AppHeader from '@/components/AppHeader.vue'
 import AgentManager from '@/components/AgentManager.vue'
 import { useChatStore } from '@/composables/useChatStore'
 import { agentCategories, splitAgentGroups, DEFAULT_HUB_API_URL } from '@/api/agent'
-import { extractVars } from '@/utils/promptVars'
+import { varSpecs } from '@/composables/useAgentVars'
 
 const router = useRouter()
 const { state, openAgentSession, initChat, ensureAgents } = useChatStore()
@@ -161,9 +162,15 @@ const agents = computed(() => state.agents)
 const categories = computed(() => agentCategories(agents.value))
 const usedIds = computed(() => new Set(state.sessions.map((s) => s.agentId).filter(Boolean)))
 
-/** 提示词里的 {{变量}} 个数，卡片上做角标提示 */
+/** 需填写的变量个数（提示词 {{变量}} ∪ 中枢 declare 声明），卡片上做角标提示 */
 function varCount(a) {
-  return a?.systemPrompt ? extractVars(a.systemPrompt).length : 0
+  return a ? varSpecs(a).length : 0
+}
+
+/** 中枢 config 指定的 Dify 运行时角标 */
+function difyLabel(a) {
+  const t = a?.runtime?.appType
+  return t === 'workflow' ? 'Dify 工作流' : 'Dify 智能体'
 }
 
 /** 来源标识：出厂未改 / 已修改 / 自建 / 外部接口（中枢与远程下发的不标注） */

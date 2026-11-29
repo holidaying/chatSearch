@@ -57,7 +57,8 @@ function pickField(obj, field) {
 }
 
 /** 从响应中尽力找出轨迹数组 */
-function extractArray(payload) {
+/** 从各种可能的包装形态里取出数组 */
+export function extractArray(payload) {
   if (!payload) return []
   if (Array.isArray(payload)) return payload
   if (typeof payload === 'string') {
