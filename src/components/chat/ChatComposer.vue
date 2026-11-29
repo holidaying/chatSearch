@@ -491,9 +491,16 @@ function sendText(value) {
   text.value = String(value || '')
   if (canSend.value) submit()
 }
+
+/** 发送被拦截（如提示词变量未填）时，把草稿原样退回输入框 */
+function restoreDraft(payload) {
+  text.value = String(payload?.text || '')
+  files.value = Array.isArray(payload?.images) ? [...payload.images] : []
+  nextTick(() => { resize(); ta.value?.focus() })
+}
 watch(text, resize)
 
-defineExpose({ fill, sendText, focus: () => ta.value?.focus() })
+defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 </script>
 
 <style scoped>

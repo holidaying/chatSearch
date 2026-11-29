@@ -111,7 +111,10 @@ function buildRequest(cfg, { messages, thinking, stream }) {
       body.temperature = temperature
     }
   } else {
-    const { messages: msgs } = toOpenAIMessages(messages)
+    const { messages: msgs, system } = toOpenAIMessages(messages)
+    // Chat Completions 协议里 system 不是顶层字段，而是 messages 的第一条；
+    // 丢了它智能体提示词就完全不会发出，必须放回队首。
+    if (system) msgs.unshift({ role: 'system', content: system })
     body = { model: cfg.model, messages: msgs, stream, temperature, max_tokens: maxTokens }
     // 思考链由模型自身决定（如 deepseek-reasoner），不额外传私有参数以免被严格网关拒绝
   }

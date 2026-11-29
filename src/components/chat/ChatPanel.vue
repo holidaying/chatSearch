@@ -13,6 +13,14 @@
             <span>{{ messages.length }} 条消息</span>
             <span class="sep">·</span>
             <span class="mode" :class="{ remote: isRemote }">{{ isRemote ? '后端接口' : '本地入库' }}</span>
+            <button
+              v-if="agentVars.length"
+              class="vars-chip"
+              :class="{ todo: varsFilled < agentVars.length }"
+              type="button"
+              title="填写智能体提示词变量，填写结果会替换进系统提示词后再送给大模型"
+              @click="openVars"
+            >提示词变量 {{ varsFilled }}/{{ agentVars.length }}</button>
           </p>
         </div>
       </div>
@@ -87,6 +95,8 @@ import ChatComposer from './ChatComposer.vue'
 import ExportMenu from './ExportMenu.vue'
 import ChatSettings from './ChatSettings.vue'
 import { useChatStore } from '@/composables/useChatStore'
+import { useAgentVars } from '@/composables/useAgentVars'
+import { extractVars } from '@/utils/promptVars'
 import { copyText, safeFileName } from '@/utils/markdown'
 import { exportSessionDocx } from '@/utils/word'
 
@@ -107,6 +117,23 @@ const listRef = ref(null)
 const composerRef = ref(null)
 const tip = ref('')
 
+const { openVarsDialog } = useAgentVars()
+
+/** 当前智能体提示词里的 {{变量}} 及已填写数量 */
+const agentVars = computed(() => (agent.value?.systemPrompt ? extractVars(agent.value.systemPrompt) : []))
+const varsFilled = computed(() => {
+  const saved = session.value?.agentVariables || {}
+  return agentVars.value.filter((n) => String(saved[n] ?? '').trim()).length
+})
+
+function openVars() {
+  if (!session.value || !agent.value) {
+    toast('请先创建该智能体的会话再填写变量')
+    return
+  }
+  openVarsDialog({ sessionId: session.value.id, agent: agent.value, session: session.value })
+}
+
 let timer = null
 function toast(msg) {
   tip.value = msg
@@ -116,7 +143,11 @@ function toast(msg) {
 
 async function onSend({ text, images, thinking }) {
   const res = await sendMessage({ text, images, thinking })
-  if (!res.ok && res.error) toast(res.error)
+  if (!res.ok && res.error) {
+    toast(res.error)
+    // 变量未填被拦截：把草稿退回输入框，别让人白打一遍字
+    if (res.needsVars) composerRef.value?.restoreDraft({ text, images })
+  }
 }
 
 function onStop() {
@@ -154,7 +185,7 @@ function loadMore() {
 
 async function onSaveSettings(patch) {
   await updateSettings(patch)
-  // 数据源地址变了就重新拉一次智能体（内置 + 中枢业务智能体）
+  // 数据源地址变了就重新拉一次智能体（通用 + 中枢业务智能体）
   if (patch.hubApiUrl !== undefined || patch.agentApiUrl !== undefined) ensureAgents(true)
   toast(`已保存：${patch.dataMode === 'remote' ? '后端接口模式' : '本地入库模式'}`)
 }
@@ -216,6 +247,14 @@ onMounted(() => { ensureAgents() })
 .sep { opacity: 0.5; }
 .mode { color: var(--secondary); }
 .mode.remote { color: var(--accent); }
+.vars-chip {
+  padding: 1px 9px; border-radius: 999px; cursor: pointer; flex-shrink: 0;
+  background: rgba(255, 209, 102, 0.1); border: 1px solid rgba(255, 209, 102, 0.32);
+  color: #FFD166; font-family: inherit; font-size: 11px; transition: all 0.2s;
+}
+.vars-chip:hover { border-color: #FFD166; background: rgba(255, 209, 102, 0.2); }
+.vars-chip.todo { color: #FF9AA4; border-color: rgba(255, 71, 87, 0.36); background: rgba(255, 71, 87, 0.1); }
+.vars-chip.todo:hover { border-color: #FF4757; background: rgba(255, 71, 87, 0.18); }
 .right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .icon-btn {
   width: 32px; height: 32px; border-radius: 9px; cursor: pointer;

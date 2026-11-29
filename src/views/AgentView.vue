@@ -36,6 +36,13 @@
         </div>
         <div class="tail">
           <span class="stat"><b>{{ list.length }}</b> / {{ agents.length }} 个智能体</span>
+          <button class="mgr-btn" type="button" @click="mgrOpen = true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            管理智能体
+          </button>
         </div>
       </section>
 
@@ -46,7 +53,7 @@
         <div v-for="i in 8" :key="i" class="skel skeleton"></div>
       </section>
 
-      <!-- 两组分区：内置智能体 / 业务智能体（中枢平台拉取即业务智能体），各组下面是卡片列表 -->
+      <!-- 两组分区：通用智能体 / 业务智能体（中枢平台拉取即业务智能体），各组下面是卡片列表 -->
       <template v-else-if="list.length">
         <section v-for="g in groups" :key="g.key" class="group">
           <header class="g-head">
@@ -87,6 +94,8 @@
                 <span v-if="a.capabilities?.thinking" class="cap think">思考模式</span>
                 <span v-if="a.capabilities?.vision" class="cap vision">图片理解</span>
                 <span class="cap preset">{{ a.presetQuestions.length }} 个预设问题</span>
+                <span v-if="varCount(a)" class="cap vars">变量 {{ varCount(a) }}</span>
+                <span v-if="originOf(a)" class="cap" :class="originOf(a).cls">{{ originOf(a).label }}</span>
                 <span v-if="g.key === 'hub'" class="cap hub">中枢下发</span>
                 <span v-if="usedIds.has(a.id)" class="cap used">已有会话</span>
               </div>
@@ -105,11 +114,18 @@
       </section>
 
       <p class="note">
-        智能体分两组：<b>内置智能体</b>（报告 / 写作 / 质检）由本系统提供；
+        智能体分两组：<b>通用智能体</b>（报告 / 写作 / 质检）由本系统维护，可在「管理智能体」中新增、编辑、删除或恢复默认；
         <b>业务智能体</b>从中枢管理系统「智能体管理」拉取（默认 <span class="font-mono">{{ DEFAULT_HUB_API_URL }}</span>，
-        可在右上角设置中改「中枢地址」，需已登录中枢）。点击卡片会创建带 agentId 的会话并跳转聊天助手。
+        可在右上角设置中改「中枢地址」，需已登录中枢）。点击卡片会创建带 agentId 的会话并跳转聊天助手；
+        若智能体的系统提示词里写了 <span class="font-mono">{{ VAR_SAMPLE }}</span> 占位符，进入会话时会先弹窗填写，填写结果会替换进提示词后再送给大模型。
       </p>
     </div>
+
+    <AgentManager :open="mgrOpen" @close="mgrOpen = false" @toast="toast" />
+
+    <Transition name="toast">
+      <div v-if="tip" class="page-toast">{{ tip }}</div>
+    </Transition>
   </div>
 </template>
 
@@ -117,21 +133,48 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppHeader from '@/components/AppHeader.vue'
+import AgentManager from '@/components/AgentManager.vue'
 import { useChatStore } from '@/composables/useChatStore'
 import { agentCategories, splitAgentGroups, DEFAULT_HUB_API_URL } from '@/api/agent'
+import { extractVars } from '@/utils/promptVars'
 
 const router = useRouter()
 const { state, openAgentSession, initChat, ensureAgents } = useChatStore()
 
 const kw = ref('')
 const cat = ref('')
+/** 说明文案里的占位符示例（写在模板里会被 Vue 当成插值语法，故抽成常量） */
+const VAR_SAMPLE = '{{变量名}}'
 const loading = ref(true)
 const error = ref('')
+const mgrOpen = ref(false)
+const tip = ref('')
 
-/** 内置 + 中枢业务智能体，与聊天输入框的智能体候选共用同一份缓存 */
+let tipTimer = null
+function toast(msg) {
+  tip.value = msg
+  clearTimeout(tipTimer)
+  tipTimer = setTimeout(() => { tip.value = '' }, 2400)
+}
+
+/** 通用 + 中枢业务智能体，与聊天输入框的智能体候选共用同一份缓存 */
 const agents = computed(() => state.agents)
 const categories = computed(() => agentCategories(agents.value))
 const usedIds = computed(() => new Set(state.sessions.map((s) => s.agentId).filter(Boolean)))
+
+/** 提示词里的 {{变量}} 个数，卡片上做角标提示 */
+function varCount(a) {
+  return a?.systemPrompt ? extractVars(a.systemPrompt).length : 0
+}
+
+/** 来源标识：出厂未改 / 已修改 / 自建 / 外部接口（中枢与远程下发的不标注） */
+function originOf(a) {
+  if (!a || a.source === 'hub' || a.source === 'remote') {
+    return a?.source === 'remote' ? { cls: 'remote', label: '接口下发' } : null
+  }
+  if (a.builtin) return a.dirty ? { cls: 'dirty', label: '已修改' } : { cls: 'factory', label: '出厂' }
+  return { cls: 'custom', label: '自建' }
+}
 
 const list = computed(() => {
   const q = kw.value.toLowerCase()
@@ -151,14 +194,14 @@ function emptyTip(key) {
   if (kw.value || cat.value) return '该组没有匹配当前搜索 / 分类的智能体'
   return key === 'hub'
     ? '中枢平台暂无可用的业务智能体，可在「设置 → 中枢地址」检查后重试'
-    : '本系统暂无内置智能体'
+    : '本系统暂无通用智能体，可在「管理智能体」中新增或恢复默认'
 }
 
 async function load(force = false) {
   loading.value = true
   error.value = ''
   await ensureAgents(force)
-  if (state.agentsError) error.value = `${state.agentsError}（内置智能体不受影响）`
+  if (state.agentsError) error.value = `${state.agentsError}（通用智能体不受影响）`
   loading.value = false
 }
 
@@ -229,9 +272,16 @@ onMounted(async () => {
   background: linear-gradient(135deg, var(--primary), var(--secondary));
   border-color: transparent;
 }
-.tail { margin-left: auto; }
+.tail { margin-left: auto; display: flex; align-items: center; gap: 14px; }
 .stat { font-size: 12.5px; color: var(--text-muted); white-space: nowrap; }
 .stat b { color: var(--secondary); font-size: 15px; font-family: 'JetBrains Mono', Consolas, monospace; }
+.mgr-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 14px; border-radius: 9px; cursor: pointer;
+  background: rgba(0, 212, 255, 0.08); border: 1px solid rgba(0, 212, 255, 0.3);
+  color: var(--primary); font-family: inherit; font-size: 12.8px; transition: all 0.2s;
+}
+.mgr-btn:hover { background: rgba(0, 212, 255, 0.16); border-color: var(--primary); color: #9DE8FF; }
 
 .err-bar {
   margin: 0; padding: 9px 14px; border-radius: 10px; font-size: 12.8px;
@@ -239,7 +289,7 @@ onMounted(async () => {
 }
 
 /* 卡片网格 */
-/* 分组：内置 / 业务，各组标题下挂自己的卡片列表 */
+/* 分组：通用 / 业务，各组标题下挂自己的卡片列表 */
 .group + .group { margin-top: 24px; }
 .g-head { display: flex; align-items: baseline; gap: 9px; margin: 0 0 12px; }
 .g-title { margin: 0; font-size: 14px; font-weight: 600; color: #E6EDF7; letter-spacing: .4px; }
@@ -304,6 +354,20 @@ onMounted(async () => {
 .cap.vision { color: #B388FF; border-color: rgba(179, 136, 255, 0.32); background: rgba(179, 136, 255, 0.1); }
 .cap.hub { color: var(--primary); border-color: rgba(0, 212, 255, 0.34); background: rgba(0, 212, 255, 0.1); }
 .cap.used { color: var(--accent); border-color: rgba(255, 107, 53, 0.34); background: rgba(255, 107, 53, 0.1); }
+.cap.vars { color: #FFD166; border-color: rgba(255, 209, 102, 0.34); background: rgba(255, 209, 102, 0.1); }
+.cap.factory { color: #8296B0; border-color: rgba(130, 150, 176, 0.3); background: rgba(130, 150, 176, 0.1); }
+.cap.dirty { color: #4CC9F0; border-color: rgba(76, 201, 240, 0.34); background: rgba(76, 201, 240, 0.1); }
+.cap.custom { color: var(--secondary); border-color: rgba(0, 255, 136, 0.3); background: rgba(0, 255, 136, 0.08); }
+.cap.remote { color: #B388FF; border-color: rgba(179, 136, 255, 0.3); background: rgba(179, 136, 255, 0.09); }
+
+.page-toast {
+  position: fixed; bottom: 34px; left: 50%; transform: translateX(-50%); z-index: 2300;
+  padding: 10px 20px; border-radius: 999px;
+  background: rgba(8, 14, 26, 0.96); border: 1px solid rgba(0, 255, 136, 0.36);
+  color: var(--secondary); font-size: 12.8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+.toast-enter-active, .toast-leave-active { transition: all 0.24s ease; }
+.toast-enter-from, .toast-leave-to { opacity: 0; transform: translate(-50%, 8px); }
 
 .empty {
   padding: 62px 20px; text-align: center; color: var(--text-muted);

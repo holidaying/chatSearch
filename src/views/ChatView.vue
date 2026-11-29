@@ -58,6 +58,9 @@
       :start-index="lb.index"
       @close="lb.visible = false"
     />
+
+    <!-- 智能体提示词 {{变量}} 填写弹窗（由 openAgentSession / 发送闸门触发） -->
+    <AgentVarsDialog />
   </div>
 </template>
 
@@ -68,6 +71,7 @@ import AppHeader from '@/components/AppHeader.vue'
 import SessionSidebar from '@/components/chat/SessionSidebar.vue'
 import ChatPanel from '@/components/chat/ChatPanel.vue'
 import ImageLightbox from '@/components/ImageLightbox.vue'
+import AgentVarsDialog from '@/components/chat/AgentVarsDialog.vue'
 import { useChatStore } from '@/composables/useChatStore'
 
 const route = useRoute()

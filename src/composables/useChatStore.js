@@ -43,7 +43,6 @@ import {
 } from '@/api/chat'
 import {
   findAgent,
-  mockAgents,
   registerAgents,
   requestCreateAgentSession,
   requestHubAgents,
@@ -52,6 +51,9 @@ import {
 } from '@/api/agent'
 import { callProvider } from '@/api/provider'
 import { useModelStore } from './useModelStore'
+import { useAgentStore } from './useAgentStore'
+import { pendingVars, openVarsDialog, closeVarsDialog } from './useAgentVars'
+import { renderPrompt } from '@/utils/promptVars'
 import { groupSessionsByTime } from '@/utils/timeGroup'
 
 /** 送给模型的历史消息条数上限（含本轮 user） */
@@ -71,7 +73,7 @@ const state = reactive({
   streamingId: '',
   // 智能体候选（输入框「智能体」按钮与「/」快捷选择共用，按需加载并缓存）
   agents: [],
-  /** 业务智能体拉取失败的原因；内置智能体不受影响 */
+  /** 业务智能体拉取失败的原因；通用智能体（本地维护）不受影响 */
   agentsError: '',
   settings: {
     dataMode: 'local',
@@ -97,6 +99,9 @@ const chatApiUrl = computed(() => state.settings.chatApiUrl || DEFAULT_CHAT_API_
 
 // ---- 模型配置（与 AppHeader 的「设置模型」面板共享同一份单例）----
 const { currentModel, usableModels, setActiveModel, ensureModels, modelState } = useModelStore()
+
+// ---- 通用智能体（与智能体页的「管理智能体」面板共享同一份单例）----
+const { agentState, ensureLocalAgents, onAgentListChanged } = useAgentStore()
 
 /** 聊天框下拉的选中值：以模型单例为唯一真源，避免停用/删除后与 settings 镜像不一致 */
 const activeModelId = computed(() => modelState.activeId)
@@ -127,7 +132,7 @@ export function initChat() {
     state.loading = true
     state.error = ''
     try {
-      const [settings] = await Promise.all([loadSettings(), ensureModels()])
+      const [settings] = await Promise.all([loadSettings(), ensureModels(), ensureLocalAgents()])
       state.settings = settings
       let sessions = await idbLoadSessions()
       // 首次进入本地模式：灌入演示会话，便于直接观察「按时间分组」效果
@@ -358,23 +363,52 @@ export async function clearSessionMessages(sessionId = state.activeId) {
 /**
  * 加载智能体候选列表（输入框「智能体」按钮 / 「/」快捷选择用）
  *
- * 分两组：
- *   内置智能体 —— 恒取本地定义（报告 / 写作 / 质检），远程模式下若配置了 agentApiUrl 则以其为准；
- *   业务智能体 —— 中枢管理系统「智能体管理」下发，失败只记 agentsError，不影响内置组。
+ * 三路合并，优先级 本地 > 远程 > 中枢：
+ *   通用智能体 —— 本地 IndexedDB 维护（可增删改查），首启种子为出厂定义；
+ *   远程增量   —— 远程模式下配置了 agentApiUrl 时，本地没有的同 ID 智能体作为补充，
+ *                 标记 editable:false 且**不落本地库**，避免把服务端数据当成用户编辑；
+ *   业务智能体 —— 中枢「智能体管理」下发，失败只记 agentsError。
+ * ⚠️ 不可再用「远程为空就回退出厂定义」的写法：那会把用户删掉 / 改过的智能体悄悄还原。
  * 结果缓存，重复调用不请求（中枢 listPage 每次会触发远程同步，响应偏慢）。
  */
 export async function ensureAgents(force = false) {
-  if (state.agents.length && !force) return state.agents
-  const remote = isRemote.value && state.settings.agentApiUrl
-  const res = await requestListAgents({ apiUrl: remote ? state.settings.agentApiUrl : undefined })
-  const builtin = (res.ok && res.agents.length ? res.agents : mockAgents()).map((a) => ({
-    ...a,
-    source: a.source || 'builtin'
-  }))
-  const hub = await loadHubAgents()
-  state.agents = [...builtin, ...hub]
-  registerAgents(state.agents)
+  // 已加载且非强制刷新时直接复用：本地增删改由 onAgentListChanged 同步重建，
+  // 避免每次进页面都打一次中枢 listPage（它会触发远程同步，响应偏慢）
+  if (!force && state.agents.length) return state.agents
+  await ensureLocalAgents(force)
+  remoteExtras = await loadRemoteExtras()
+  hubAgentsCache = await loadHubAgents()
+  composeAgents()
   return state.agents
+}
+
+// 远程增量与中枢业务智能体的缓存，仅在 ensureAgents 时刷新；
+// 本地列表变化（增删改）由 useAgentStore 广播后重新拼装，无需重新请求网络。
+let remoteExtras = []
+let hubAgentsCache = []
+
+/** 本地通用智能体（editable）+ 远程增量 + 中枢业务智能体 */
+function composeAgents() {
+  const local = agentState.list.map((a) => ({ ...a, source: 'builtin' }))
+  state.agents = [...local, ...remoteExtras, ...hubAgentsCache]
+  registerAgents(state.agents)
+}
+
+// 管理面板改完立刻生效：重建候选列表并刷新 findAgent 注册表
+onAgentListChanged(() => composeAgents())
+
+/** 远程智能体接口里本地没有的部分；失败或本地模式返回空数组 */
+async function loadRemoteExtras() {
+  if (!(isRemote.value && state.settings.agentApiUrl)) return []
+  const res = await requestListAgents({ apiUrl: state.settings.agentApiUrl })
+  if (!res.ok) {
+    state.error = res.error
+    return []
+  }
+  const known = new Set(agentState.list.map((a) => String(a.id)))
+  return res.agents
+    .filter((a) => a && a.id && !known.has(String(a.id)))
+    .map((a) => ({ ...a, source: a.source || 'builtin', editable: false }))
 }
 
 /** 拉取中枢业务智能体；任何失败只写 agentsError 并返回空数组 */
@@ -398,13 +432,17 @@ function briefError(msg) {
 /**
  * 打开某个智能体的会话（智能体页「开始对话」入口 / 输入框切换智能体）
  * 已存在该智能体的会话则直接复用，否则新建并注入 agentId。
- * 中枢业务智能体没有「按智能体建会话」接口，一律在本地建会话 + 注入角色说明。
+ * 中枢业务智能体没有「按智能体建会话」接口，一律在本地建会话。
+ * 提示词含 {{变量}} 且尚未填全时，顺带打开变量填写弹窗（不 await，由 ChatView 渲染）。
  */
 export async function openAgentSession(agentId) {
   if (!agentId) return null
+  // 确保本地智能体已就绪，否则 findAgent 只能回退出厂定义，拿不到用户改过的提示词
+  await ensureLocalAgents()
   const exist = state.sessions.find((s) => s.agentId === agentId)
   if (exist) {
     await selectSession(exist.id)
+    maybePromptVars(findAgent(agentId), exist)
     return exist
   }
   const agent = findAgent(agentId)
@@ -417,26 +455,64 @@ export async function openAgentSession(agentId) {
       state.sessions.unshift(res.session)
       await persistSessions()
       await selectSession(res.session.id)
+      maybePromptVars(agent, res.session)
       return res.session
     }
     state.error = res.error
   }
-  return createSession({ agentId, title })
+  const session = await createSession({ agentId, title })
+  maybePromptVars(agent, session)
+  return session
+}
+
+/** 有待填变量才弹窗；用户没填全时发送前有闸门兜底 */
+function maybePromptVars(agent, session) {
+  if (!agent || !session) return
+  if (pendingVars(agent, session).length) openVarsDialog({ sessionId: session.id, agent, session })
+}
+
+/**
+ * 保存提示词变量填写结果到会话头
+ * @param {string} sessionId
+ * @param {Record<string,string>} values
+ */
+export async function saveAgentVars(sessionId, values = {}) {
+  const session = state.sessions.find((s) => s.id === sessionId) || null
+  if (!session) {
+    closeVarsDialog()
+    return { ok: false, error: '会话不存在' }
+  }
+  const clean = {}
+  Object.keys(values || {}).forEach((k) => {
+    const name = String(k).trim()
+    const val = String(values[k] ?? '').trim()
+    if (name && val) clean[name] = val
+  })
+  session.agentVariables = clean
+  if (isRemote.value) {
+    const res = await requestUpdateSession({
+      apiUrl: chatApiUrl.value, sessionId, payload: { agentVariables: clean }
+    })
+    if (!res.ok) state.error = res.error
+  }
+  await persistSessions()
+  closeVarsDialog()
+  return { ok: true }
 }
 
 // ============ 对话 ============
 
-/** 组装送给模型的上下文 */
+/** 组装送给模型的上下文：智能体提示词里的 {{变量}} 用本会话填写值替换 */
 function buildContext() {
   const history = state.messages
     .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.status !== 'streaming' && (m.content || m.images?.length))
     .slice(-CONTEXT_LIMIT)
     .map((m) => ({ role: m.role, content: m.content, images: m.images }))
   const agent = activeAgent.value
-  const system = agent?.systemPrompt
-    ? [{ role: 'system', content: agent.systemPrompt }]
-    : []
-  return [...system, ...history]
+  const raw = agent?.systemPrompt ? String(agent.systemPrompt) : ''
+  if (!raw) return history
+  const { text } = renderPrompt(raw, activeSession.value?.agentVariables || {})
+  return [{ role: 'system', content: text }, ...history]
 }
 
 /**
@@ -451,6 +527,18 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
   state.error = ''
   const sessionId = state.activeId || (await createSession({})).id
   if (!state.activeId) await selectSession(sessionId)
+
+  // 变量闸门：智能体提示词里的 {{变量}} 没填全就不发起请求，
+  // 否则大模型会收到带原始占位符的提示词，报告格式直接跑偏。
+  const gateSession = state.sessions.find((s) => s.id === sessionId)
+  const missing = pendingVars(activeAgent.value, gateSession)
+  if (missing.length) {
+    openVarsDialog({ sessionId, agent: activeAgent.value, session: gateSession })
+    const tip = `请先填写提示词变量：${missing.join('、')}`
+    state.error = tip
+    // needsVars：让视图侧把输入框草稿还给用户，别让人白打一遍字
+    return { ok: false, error: tip, needsVars: true }
+  }
 
   const userMsg = createMessageRecord({
     sessionId, role: 'user', content, images, status: 'done'
@@ -621,6 +709,7 @@ export function useChatStore() {
     clearSessionMessages,
     loadMoreMessages,
     ensureAgents,
+    saveAgentVars,
     sendMessage,
     stopStreaming,
     regenerateLast,

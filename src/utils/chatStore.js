@@ -11,6 +11,7 @@
  *   chat:msgs:<sessionId>  → Message[]      该会话的消息桶
  *   chat:settings          → Settings       数据源模式 / API 地址 / 默认开关 / 当前模型
  *   chat:models            → ModelConfig[]  自定义模型配置（见 utils/modelStore.js）
+ *   chat:agents            → Agent[]        通用智能体配置（见 utils/agentStore.js）
  */
 import { idbGet, idbSet, idbDel, idbKeys } from './idb'
 
@@ -19,6 +20,8 @@ export const CHAT_KEYS = {
   sessions: 'chat:sessions',
   settings: 'chat:settings',
   models: 'chat:models',
+  /** 通用智能体（本系统维护，可增删改查），见 utils/agentStore.js */
+  agents: 'chat:agents',
   msgs: (sessionId) => `chat:msgs:${sessionId}`
 }
 
@@ -128,7 +131,8 @@ export async function saveSettings(patch) {
 
 /**
  * 新建会话头
- * @param {{title?:string, agentId?:string|null, model?:string, pinned?:boolean}} seed
+ * @param {{title?:string, agentId?:string|null, model?:string, pinned?:boolean,
+ *          agentVariables?:Record<string,string>}} seed
  */
 export function createSessionRecord(seed = {}) {
   const now = Date.now()
@@ -138,6 +142,8 @@ export function createSessionRecord(seed = {}) {
     agentId: seed.agentId ?? null,
     model: seed.model || DEFAULT_SETTINGS.model,
     pinned: !!seed.pinned,
+    /** 智能体提示词 {{变量}} 的填写结果，随会话保存，切回会话时无需重填 */
+    agentVariables: seed.agentVariables && typeof seed.agentVariables === 'object' ? { ...seed.agentVariables } : {},
     createdAt: seed.createdAt || now,
     updatedAt: seed.updatedAt || now,
     messageCount: seed.messageCount || 0,

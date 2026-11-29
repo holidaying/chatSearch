@@ -117,7 +117,7 @@ function extractObject(payload, key) {
 
 // ============ 归一化 ============
 
-const SESSION_FIELDS = ['id', 'title', 'agentId', 'model', 'pinned', 'createdAt', 'updatedAt', 'messageCount', 'lastPreview']
+const SESSION_FIELDS = ['id', 'title', 'agentId', 'model', 'pinned', 'agentVariables', 'createdAt', 'updatedAt', 'messageCount', 'lastPreview']
 
 export function normalizeSession(raw) {
   if (!raw || typeof raw !== 'object') return null
@@ -128,6 +128,10 @@ export function normalizeSession(raw) {
     agentId: raw.agentId ?? raw.agent_id ?? null,
     model: String(raw.model ?? 'local-demo'),
     pinned: !!raw.pinned,
+    // 智能体提示词 {{变量}} 的填写值，随会话一起回传
+    agentVariables: (raw.agentVariables ?? raw.agent_variables) && typeof (raw.agentVariables ?? raw.agent_variables) === 'object'
+      ? { ...(raw.agentVariables ?? raw.agent_variables) }
+      : {},
     createdAt: num(raw.createdAt ?? raw.created_at ?? raw.create_time),
     updatedAt: num(raw.updatedAt ?? raw.updated_at ?? raw.update_time ?? raw.createdAt ?? raw.created_at),
     messageCount: num(raw.messageCount ?? raw.message_count ?? raw.msgCount, 0),

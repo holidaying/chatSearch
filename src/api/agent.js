@@ -55,7 +55,7 @@ function extractArray(payload) {
 const str = (v, d = '') => (v === undefined || v === null ? d : String(v))
 const arr = (v) => (Array.isArray(v) ? v.map(String) : [])
 
-export function normalizeAgent(raw) {
+export function normalizeAgent(raw, opts = {}) {
   if (!raw || typeof raw !== 'object') return null
   const id = str(raw.id || raw.agent_id || raw.agentId)
   if (!id) return null
@@ -71,8 +71,8 @@ export function normalizeAgent(raw) {
     name: str(raw.name || raw.title || raw.label, '未命名智能体'),
     description: str(raw.description || raw.desc || raw.intro),
     icon: str(raw.icon),
-    // 中枢没有 category 字段，用标签组（tagNames / tags）首个分类兜底
-    category: str(raw.category || raw.group || raw.type) || arr(raw.tagNames)[0] || tags[0] || '通用',
+    // 中枢没有 category 字段，用标签组（tagNames / tags）首个分类兜底，再兜底到调用方给的默认分类
+    category: str(raw.category || raw.group || raw.type) || arr(raw.tagNames)[0] || tags[0] || opts.category || '通用',
     tags,
     systemPrompt: str(raw.systemPrompt || raw.system_prompt || raw.prompt),
     presetQuestions: arr(raw.presetQuestions || raw.preset_questions || raw.questions),
@@ -82,7 +82,7 @@ export function normalizeAgent(raw) {
     },
     builtin: !!(raw.builtin ?? raw.is_builtin),
     enabled,
-    /** 'builtin' = 本系统内置；'hub' = 中枢管理系统「智能体管理」下发 */
+    /** 'builtin' = 本系统通用智能体；'hub' = 中枢管理系统「智能体管理」下发 */
     source: raw.source === 'hub' ? 'hub' : 'builtin',
     order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : 100
   }
@@ -95,8 +95,8 @@ export async function requestListAgents({ apiUrl: base, signal } = {}) {
   return { ok: true, agents: normalizeAgents(res.raw), raw: res.raw }
 }
 
-export function normalizeAgents(payload) {
-  return extractArray(payload).map(normalizeAgent).filter(Boolean)
+export function normalizeAgents(payload, opts = {}) {
+  return extractArray(payload).map((raw) => normalizeAgent(raw, opts)).filter(Boolean)
 }
 
 /** GET /agents/:id */
@@ -129,6 +129,7 @@ export async function requestCreateAgentSession({ apiUrl: base, agentId, title, 
     agentId,
     model: str(s.model, 'local-demo'),
     pinned: !!s.pinned,
+    agentVariables: {},
     createdAt: num(s.createdAt ?? s.created_at),
     updatedAt: num(s.updatedAt ?? s.created_at),
     messageCount: Number(s.messageCount ?? s.message_count ?? 0) || 0,
@@ -138,9 +139,9 @@ export async function requestCreateAgentSession({ apiUrl: base, agentId, title, 
   return { ok: true, session, raw: res.raw }
 }
 
-// ============ 测试环境内置智能体 ============
+// ============ 通用智能体（出厂定义） ============
 
-/** 内置智能体图标（无 width/height，由 CSS 控制尺寸） */
+/** 通用智能体图标（无 width/height，由 CSS 控制尺寸） */
 export const ICONS = {
   analysis: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/></svg>',
   report: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>',
@@ -149,11 +150,26 @@ export const ICONS = {
   business: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 012-2h4a2 2 0 012 2v2"/><path d="M3 12h18"/><path d="M11 15h2"/></svg>'
 }
 
+/** 可选图标键名（供智能体表单下拉选择） */
+export const AGENT_ICON_KEYS = [
+  { key: 'report', label: '文档报告' },
+  { key: 'analysis', label: '数据分析' },
+  { key: 'check', label: '核验质检' },
+  { key: 'speak', label: '汇报话术' },
+  { key: 'business', label: '通用业务' }
+]
+
+/** 图标键名 → svg 字符串；已是 svg 时原样返回，空值兜底为「通用业务」 */
+export function resolveIcon(iconOrKey) {
+  const v = String(iconOrKey || '')
+  return ICONS[v] || v || ICONS.business
+}
+
 /**
- * 内置智能体：只保留报告 / 写作 / 质检三类通用能力。
+ * 出厂通用智能体：只保留报告 / 写作 / 质检三类通用能力，作为本地可编辑列表的种子。
  * 业务智能体（研判、轨迹、关系、文档问答等）由中枢管理系统「智能体管理」下发。
  */
-const RAW_AGENTS = [
+export const RAW_AGENTS = [
   {
     id: 'agent_report', name: '报表撰写助手', category: '报告', order: 1,
     description: '按标准结构生成分析简报，支持导出 Markdown / Excel 交付。',
@@ -180,13 +196,21 @@ const RAW_AGENTS = [
   }
 ]
 
-/** 测试环境内置智能体（后端就绪后由 requestListAgents 覆盖） */
-export function mockAgents() {
+/** 出厂智能体 ID 清单：本地存储里「是否出厂项 / 是否被删除」全靠它推导，不信任存储中的 builtin 值 */
+export const FACTORY_IDS = RAW_AGENTS.map((a) => String(a.id))
+
+/** 出厂定义（已规范化，带 icon / capabilities / systemPrompt），用于种子与「恢复默认」 */
+export function factoryAgents() {
   return RAW_AGENTS.map(normalizeAgent).filter(Boolean).sort((a, b) => a.order - b.order)
 }
 
+/** 测试环境通用智能体（后端就绪后由 requestListAgents 覆盖） */
+export function mockAgents() {
+  return factoryAgents()
+}
+
 /**
- * 已加载智能体的注册表（内置 + 中枢业务智能体）
+ * 已加载智能体的注册表（通用 + 中枢业务智能体）
  * 会话头、消息头部等多处需要按 agentId 反查名称/图标，逐层传 props 成本过高，
  * 因此在这里维护一份只读映射，由 useChatStore 在加载完成后写入。
  * 用 reactive Map 是为了让「业务智能体异步到达」后侧栏徽标、会话标题等自动刷新。
@@ -199,7 +223,7 @@ export function registerAgents(list = []) {
   })
 }
 
-/** 按 ID 解析智能体：优先命中已加载列表（含业务智能体），回退内置定义 */
+/** 按 ID 解析智能体：优先命中已加载列表，回退出厂定义（历史会话在出厂项被删除后仍可解析名称） */
 export function findAgent(agentId) {
   if (!agentId) return null
   const id = String(agentId)
@@ -245,7 +269,8 @@ export async function requestHubAgents({ apiUrl: base, keyword = '', pageSize = 
       && payload.code !== 0 && payload.code !== 200) {
     return { ok: false, error: `中枢返回：${payload.message || '未知错误'}`, raw: payload }
   }
-  const agents = normalizeAgents(res.raw)
+  // 中枢智能体若没有可映射的分类标签，默认归到「业务智能体」分类，与分组名保持一致
+  const agents = normalizeAgents(res.raw, { category: GROUP_META.hub.label })
     .filter((a) => a.enabled)
     .map((a, i) => ({
       ...a,
@@ -264,18 +289,18 @@ function buildHubPrompt(agent) {
     : `你是中枢管理系统下发的业务智能体「${agent.name}」。请以该身份回答用户问题。`
 }
 
-// ============ 智能体分组（内置 / 业务） ============
+// ============ 智能体分组（通用 / 业务） ============
 
 /**
  * 分组归属：只要是从中枢平台拉取下来的智能体，默认就是业务智能体；
- * 其余为本系统内置智能体。分组不依赖标签或分类字段，避免中枢标签缺失时归类漂移。
+ * 其余为本系统维护的通用智能体（支持增删改查）。分组不依赖标签或分类字段，避免中枢标签缺失时归类漂移。
  */
 export function groupOf(agent) {
   return agent && agent.source === 'hub' ? 'hub' : 'builtin'
 }
 
 export const GROUP_META = {
-  builtin: { key: 'builtin', label: '内置智能体', tip: '本系统提供 · 报告 / 写作 / 质检' },
+  builtin: { key: 'builtin', label: '通用智能体', tip: '本系统维护 · 可新增 / 编辑 / 删除 · 报告 / 写作 / 质检' },
   hub: { key: 'hub', label: '业务智能体', tip: '中枢平台「智能体管理」下发' }
 }
 

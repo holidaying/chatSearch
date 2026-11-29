@@ -1,0 +1,146 @@
+<template>
+  <Teleport to="body">
+    <Transition name="av">
+      <div v-if="varsState.open" class="av-mask">
+        <section class="av-panel" role="dialog" aria-modal="true" aria-label="填写提示词变量">
+          <header class="av-head">
+            <div class="av-title">
+              <span class="av-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" />
+                </svg>
+              </span>
+              <div>
+                <h3>填写「{{ varsState.agentName }}」的模板变量</h3>
+                <p>这些值会替换进提示词的 <span class="font-mono" v-text="'{{变量名}}'"></span> 槽位，随系统提示一起发给大模型</p>
+              </div>
+            </div>
+            <button class="av-x" type="button" title="关闭" @click="dismiss">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </header>
+
+          <form class="av-body" @submit.prevent="submit">
+            <label v-for="name in varsState.vars" :key="name" class="av-f">
+              <span>{{ name }}</span>
+              <input
+                v-model.trim="varsState.values[name]"
+                class="av-i"
+                :placeholder="`请输入${name}`"
+                maxlength="200"
+              />
+            </label>
+
+            <p v-if="!varsState.vars.length" class="av-empty">该智能体的提示词没有变量槽位，直接开始对话即可。</p>
+
+            <p v-if="error" class="av-err">{{ error }}</p>
+          </form>
+
+          <footer class="av-foot">
+            <button class="av-btn ghost" type="button" @click="dismiss">稍后填写</button>
+            <button class="av-btn primary" type="button" :disabled="saving" @click="submit">
+              {{ saving ? '保存中…' : '保存并开始对话' }}
+            </button>
+          </footer>
+        </section>
+      </div>
+    </Transition>
+  </Teleport>
+</template>
+
+<script setup>
+import { ref } from 'vue'
+import { useChatStore } from '@/composables/useChatStore'
+import { useAgentVars } from '@/composables/useAgentVars'
+import { validateVars } from '@/utils/promptVars'
+
+const { saveAgentVars } = useChatStore()
+const { varsState, closeVarsDialog } = useAgentVars()
+
+const error = ref('')
+const saving = ref(false)
+
+async function submit() {
+  error.value = ''
+  const err = validateVars(varsState.vars, varsState.values)
+  if (err) {
+    error.value = err
+    return
+  }
+  saving.value = true
+  const res = await saveAgentVars(varsState.sessionId, varsState.values)
+  saving.value = false
+  if (!res.ok) error.value = res.error || '保存失败'
+}
+
+function dismiss() {
+  error.value = ''
+  closeVarsDialog()
+}
+</script>
+
+<style scoped>
+.av-mask {
+  position: fixed; inset: 0; z-index: 2160;
+  display: flex; align-items: center; justify-content: center;
+  padding: 24px; background: rgba(2, 5, 12, 0.72); backdrop-filter: blur(4px);
+}
+.av-panel {
+  width: min(520px, 100%); display: flex; flex-direction: column;
+  background: rgba(8, 11, 22, 0.97);
+  border: 1px solid rgba(0, 212, 255, 0.22); border-radius: 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+}
+.av-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
+  padding: 16px 18px 12px; border-bottom: 1px solid rgba(0, 212, 255, 0.12);
+}
+.av-title { display: flex; gap: 11px; align-items: flex-start; }
+.av-icon {
+  width: 32px; height: 32px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+  color: var(--primary); background: rgba(0, 212, 255, 0.1); border: 1px solid rgba(0, 212, 255, 0.25);
+}
+.av-title h3 { margin: 0; font-size: 14px; color: var(--text-primary); font-weight: 600; }
+.av-title p { margin: 3px 0 0; font-size: 11.8px; color: var(--text-muted); line-height: 1.55; }
+.av-x {
+  background: transparent; border: 0; color: var(--text-muted); cursor: pointer;
+  display: flex; padding: 4px; border-radius: 6px;
+}
+.av-x:hover { color: var(--accent); background: rgba(255, 107, 53, 0.1); }
+.av-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 13px; max-height: 56vh; overflow-y: auto; }
+.av-f { display: flex; flex-direction: column; gap: 5px; }
+.av-f > span { font-size: 12.3px; color: var(--text-secondary); }
+.av-i {
+  height: 34px; padding: 0 11px; border-radius: 8px; width: 100%; box-sizing: border-box;
+  background: rgba(4, 8, 18, 0.7); border: 1px solid rgba(0, 212, 255, 0.18);
+  color: var(--text-primary); font-family: inherit; font-size: 13px; outline: none;
+}
+.av-i:focus { border-color: var(--primary); }
+.av-empty { margin: 0; font-size: 12.5px; color: var(--text-muted); }
+.av-err {
+  margin: 0; padding: 8px 12px; border-radius: 8px; font-size: 12.3px;
+  background: rgba(255, 107, 53, 0.1); border: 1px solid rgba(255, 107, 53, 0.3); color: var(--accent);
+}
+.av-foot {
+  display: flex; justify-content: flex-end; gap: 9px; padding: 12px 18px 16px;
+}
+.av-btn {
+  padding: 7px 15px; border-radius: 8px; cursor: pointer; font-family: inherit; font-size: 12.6px;
+  background: rgba(0, 212, 255, 0.07); border: 1px solid rgba(0, 212, 255, 0.24); color: var(--text-secondary);
+  transition: all 0.18s;
+}
+.av-btn:hover:not(:disabled) { color: var(--primary); border-color: rgba(0, 212, 255, 0.5); }
+.av-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.av-btn.ghost { background: transparent; }
+.av-btn.primary {
+  color: #04101c; font-weight: 600; border-color: transparent;
+  background: linear-gradient(135deg, var(--primary), var(--secondary));
+}
+
+.av-enter-active, .av-leave-active { transition: opacity 0.18s ease; }
+.av-enter-active .av-panel, .av-leave-active .av-panel { transition: transform 0.2s ease; }
+.av-enter-from, .av-leave-to { opacity: 0; }
+.av-enter-from .av-panel, .av-leave-to .av-panel { transform: translateY(10px) scale(0.985); }
+</style>
