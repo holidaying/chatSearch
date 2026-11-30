@@ -244,6 +244,12 @@ const modules = [
     icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="7" width="16" height="12" rx="2"/><path d="M12 7V4"/><circle cx="9" cy="12.5" r="1"/><circle cx="15" cy="12.5" r="1"/><path d="M9.5 16h5"/><path d="M2 12v3"/><path d="M22 12v3"/></svg>'
   },
   {
+    id: 'skill',
+    label: '技能管理',
+    path: '/skill',
+    icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 5.3 5.6.6-4.2 3.9 1.2 5.6L12 14.8 7 21.4l1.2-5.6L4 11.9l5.6-.6z"/></svg>'
+  },
+  {
     id: 'mcp',
     label: 'MCP 服务',
     path: '/mcp',

@@ -36,6 +36,13 @@ const routes = [
     meta: { title: '智能体' }
   },
   {
+    // 技能管理：从中枢拉取技能列表，只读展示
+    path: '/skill',
+    name: 'Skill',
+    component: () => import('@/views/SkillView.vue'),
+    meta: { title: '技能管理' }
+  },
+  {
     // MCP 服务：配置增删改查 + 工具清单 / 注册文件拉取
     path: '/mcp',
     name: 'MCP',
