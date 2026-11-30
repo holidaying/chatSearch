@@ -13,10 +13,10 @@ export default defineConfig({
     port: 5175,
     open: true,
     proxy: {
-      // 中枢管理系统（锋智中枢）后端：/hub-api/xxx → http://localhost:8181/api/xxx
+      // 中枢管理系统（锋智中枢）后端：/hub-api/xxx → http://192.168.50.206:8181/api/xxx
       // 中枢 CORS 未放行 5175，业务智能体列表必须走 dev proxy；生产由 nginx 反代同名前缀
       '/hub-api': {
-        target: 'http://localhost:8181',
+        target: 'http://192.168.50.206:8181',
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/hub-api/, '/api')
       },
@@ -29,10 +29,10 @@ export default defineConfig({
         secure: true,
         rewrite: (p) => p.replace(/^\/llm-api/, '')
       },
-      // znt-server：/mcp-api/mcp/ → http://localhost:8000/mcp/，/mcp-api/admin/* → /admin/*
+      // znt-server：/mcp-api/mcp/ → http://192.168.50.206:8000/mcp/，/mcp-api/admin/* → /admin/*
       // 该服务未挂 CORSMiddleware，浏览器无法直连，必须经 dev proxy；生产由 nginx 反代同名前缀
       '/mcp-api': {
-        target: 'http://localhost:8000',
+        target: 'http://192.168.50.206:8000',
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/mcp-api/, '')
       }
