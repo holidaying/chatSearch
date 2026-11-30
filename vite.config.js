@@ -28,6 +28,13 @@ export default defineConfig({
         changeOrigin: true,
         secure: true,
         rewrite: (p) => p.replace(/^\/llm-api/, '')
+      },
+      // znt-server：/mcp-api/mcp/ → http://localhost:8000/mcp/，/mcp-api/admin/* → /admin/*
+      // 该服务未挂 CORSMiddleware，浏览器无法直连，必须经 dev proxy；生产由 nginx 反代同名前缀
+      '/mcp-api': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/mcp-api/, '')
       }
     }
   }
