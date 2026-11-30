@@ -33,6 +33,21 @@ function toOpenAIMessages(list) {
       system += `${system ? '\n' : ''}${m.content || ''}`
       continue
     }
+    // function-calling 回环：assistant 带 tool_calls、tool 带 tool_call_id，必须原样保留，
+    // 否则模型看不到自己调用过什么工具，第二轮会重复调用。
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length) {
+      out.push({ role: 'assistant', content: String(m.content || ''), tool_calls: m.tool_calls })
+      continue
+    }
+    if (m.role === 'tool') {
+      if (m.tool_call_id) {
+        out.push({ role: 'tool', tool_call_id: m.tool_call_id, content: String(m.content || '') })
+        continue
+      }
+      // 手动插入的工具结果（无 call id）：折叠成 user 轮次，模型同样能读到
+      out.push({ role: 'user', content: `[工具 ${m.toolName || ''} 返回]\n${String(m.content || '')}` })
+      continue
+    }
     const role = m.role === 'assistant' ? 'assistant' : 'user'
     if (!imgs.length) {
       out.push({ role, content: String(m.content || '') })
@@ -81,7 +96,7 @@ function toAnthropicMessages(list) {
 
 // ============ 请求构造 ============
 
-function buildRequest(cfg, { messages, thinking, stream }) {
+function buildRequest(cfg, { messages, thinking, stream, tools }) {
   // 白名单校验：Dify 协议由 callProvider 提前委派 api/dify.js，不应走到这里
   const provider = PROVIDERS[cfg.provider] ? cfg.provider : 'openai'
   const maxTokens = Number(cfg.maxTokens) > 0 ? Number(cfg.maxTokens) : 2048
@@ -118,6 +133,11 @@ function buildRequest(cfg, { messages, thinking, stream }) {
     // 丢了它智能体提示词就完全不会发出，必须放回队首。
     if (system) msgs.unshift({ role: 'system', content: system })
     body = { model: cfg.model, messages: msgs, stream, temperature, max_tokens: maxTokens }
+    // MCP function-calling：只在 OpenAI 兼容分支下发（Anthropic 的 tools 结构不同，本期不支持）
+    if (Array.isArray(tools) && tools.length) {
+      body.tools = tools
+      body.tool_choice = 'auto'
+    }
     // 思考链由模型自身决定（如 deepseek-reasoner），不额外传私有参数以免被严格网关拒绝
   }
   return { url: completionUrl(cfg), headers, body, provider }
@@ -131,7 +151,7 @@ function buildRequest(cfg, { messages, thinking, stream }) {
  * 无 event 行时回落载荷自身的 type 字段（OpenAI 帧为空串，Anthropic 帧为 content_block_delta 等）。
  * Dify 的事件类型（message / workflow_finished / error …）必须靠 event 区分，故此处一并解析。
  */
-async function readSse(resp, onPayload) {
+export async function readSse(resp, onPayload) {
   const reader = resp.body.getReader()
   const decoder = new TextDecoder('utf-8')
   let buf = ''
@@ -176,6 +196,33 @@ function applyOpenAIDelta(obj, acc) {
   if (delta.reasoning_content) acc.reasoning += delta.reasoning_content
   else if (delta.reasoning) acc.reasoning += delta.reasoning
   if (delta.content) acc.content += delta.content
+  if (Array.isArray(delta.tool_calls)) applyToolCallDelta(delta.tool_calls, acc)
+}
+
+/**
+ * tool_calls 增量分片拼接。
+ * 网关按 index 分槽下发，name 通常只出现一次，arguments 会被切成多段，必须逐段追加；
+ * 有些实现不带 index，则按出现顺序占位。
+ */
+function applyToolCallDelta(list, acc) {
+  acc.toolCalls = acc.toolCalls || []
+  for (const tc of list) {
+    if (!tc || typeof tc !== 'object') continue
+    const idx = Number.isFinite(Number(tc.index)) ? Number(tc.index) : acc.toolCalls.length
+    let slot = acc.toolCalls[idx]
+    if (!slot) {
+      slot = { id: '', type: 'function', function: { name: '', arguments: '' } }
+      acc.toolCalls[idx] = slot
+    }
+    if (tc.id) slot.id = tc.id
+    if (tc.type) slot.type = tc.type
+    if (tc.function) {
+      if (tc.function.name) slot.function.name += tc.function.name
+      if (tc.function.arguments) slot.function.arguments += tc.function.arguments
+    }
+  }
+  // 压缩掉稀疏数组造成的空洞（index 从 1 开始的网关）
+  acc.toolCalls = acc.toolCalls.filter(Boolean)
 }
 
 /** Anthropic 事件帧 → 累加 */
@@ -212,6 +259,9 @@ function extractOnce(obj, provider) {
     const msg = choice?.message || choice?.delta || {}
     acc.content = String(msg.content || '')
     acc.reasoning = String(msg.reasoning_content || msg.reasoning || '')
+    if (Array.isArray(msg.tool_calls) && msg.tool_calls.length) {
+      applyToolCallDelta(msg.tool_calls, acc)
+    }
   }
   return acc
 }
@@ -252,9 +302,9 @@ async function readErrorBody(resp) {
  * @param {{cfg:Object, messages:Array, thinking?:boolean, stream?:boolean, signal?:AbortSignal,
  *          onDelta?:Function, onReasoning?:Function, conversationId?:string}} params
  */
-export async function callProvider({ cfg, messages, thinking = false, stream = true, signal, onDelta, onReasoning, conversationId }) {
+export async function callProvider({ cfg, messages, thinking = false, stream = true, signal, onDelta, onReasoning, conversationId, tools }) {
   const started = Date.now()
-  const empty = { content: '', reasoning: '', images: [] }
+  const empty = { content: '', reasoning: '', images: [], toolCalls: [] }
   if (!cfg) return { ok: false, ...empty, error: '未选择模型配置' }
   if (!cfg.baseUrl) return { ok: false, ...empty, error: `模型「${cfg.name}」缺少接口地址` }
   if (!cfg.apiKey) return { ok: false, ...empty, error: `模型「${cfg.name}」未填写 API Key` }
@@ -265,7 +315,7 @@ export async function callProvider({ cfg, messages, thinking = false, stream = t
     return callDifyChat({ cfg, messages, stream, signal, onDelta, onReasoning, conversationId })
   }
 
-  const { url, headers, body, provider } = buildRequest(cfg, { messages, thinking, stream })
+  const { url, headers, body, provider } = buildRequest(cfg, { messages, thinking, stream, tools })
 
   try {
     const resp = await fetch(url, {
@@ -284,7 +334,7 @@ export async function callProvider({ cfg, messages, thinking = false, stream = t
       return { ok: true, ...got, images: [], elapsed: Date.now() - started, url, provider }
     }
 
-    const acc = { content: '', reasoning: '' }
+    const acc = { content: '', reasoning: '', toolCalls: [] }
     const apply = DELTA_APPLYERS[provider] || applyOpenAIDelta
     const framed = await readSse(resp, (obj) => {
       const before = { ...acc }
@@ -305,7 +355,7 @@ export async function callProvider({ cfg, messages, thinking = false, stream = t
       return { ok: false, ...empty, error: `${url} 返回了空响应（可能不是流式接口）`, elapsed: Date.now() - started, url, provider }
     }
 
-    if (!acc.content && !acc.reasoning) {
+    if (!acc.content && !acc.reasoning && !acc.toolCalls.length) {
       return { ok: false, ...empty, error: `${url} 流式响应中没有内容，请检查模型标识是否正确`, elapsed: Date.now() - started, url, provider }
     }
     return { ok: true, ...acc, images: [], elapsed: Date.now() - started, url, provider }
@@ -329,6 +379,51 @@ export async function probeProvider({ cfg, signal }) {
   const content = (res.content || res.reasoning || '').slice(0, 60)
   if (!res.ok) return { ok: false, error: res.error, elapsed: Date.now() - started }
   return { ok: true, preview: content || '（空回复）', elapsed: Date.now() - started }
+}
+
+/** 单次请求最多下发的工具数，防止工具过多撑爆上下文 */
+export const MCP_MAX_TOOLS = 32
+
+/** 函数名只允许 [a-zA-Z0-9_-]，中文服务名先转成安全串 */
+function slug(v) {
+  const s = String(v || '').trim().replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '')
+  return s || 'x'
+}
+
+/** inputSchema 缺失时补一个空对象 schema，否则严格网关会 400 */
+function normalizeSchema(schema) {
+  if (schema && typeof schema === 'object' && schema.type === 'object') return schema
+  if (schema && typeof schema === 'object' && (schema.properties || schema.$schema)) {
+    return { ...schema, type: 'object' }
+  }
+  return { type: 'object', properties: {} }
+}
+
+/**
+ * collectChatTools() 的结果 → OpenAI tools 数组 + 反查表。
+ * 反查表用于把模型给出的函数名还原成「哪个服务的哪个工具」，
+ * 因为函数名被规范化过（中文→下划线、重名加后缀）。
+ * @returns {{tools: Array, index: Map<string,{serverId:string,serverName:string,toolName:string}>}}
+ */
+export function toOpenAITools(entries) {
+  const tools = []
+  const index = new Map()
+  for (const e of entries || []) {
+    const tool = e?.tool
+    if (!tool?.name || tools.length >= MCP_MAX_TOOLS) continue
+    let fn = `${slug(e.serverName)}__${slug(tool.name)}`.slice(0, 64)
+    while (index.has(fn)) fn = `${fn}_`.slice(0, 64)
+    index.set(fn, { serverId: String(e.serverId || ''), serverName: e.serverName || '', toolName: tool.name, server: e.server || null })
+    tools.push({
+      type: 'function',
+      function: {
+        name: fn,
+        description: String(tool.description || '').slice(0, 2000),
+        parameters: normalizeSchema(tool.inputSchema)
+      }
+    })
+  }
+  return { tools, index }
 }
 
 export { PROVIDERS }

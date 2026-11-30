@@ -179,7 +179,11 @@ export function createMessageRecord(seed = {}) {
     createdAt: seed.createdAt || Date.now(),
     durationMs: seed.durationMs ?? null,
     model: seed.model || '',
-    error: seed.error || ''
+    error: seed.error || '',
+    /** role='tool' 时的来源信息：{serverName, toolName, args, elapsed} */
+    tool: seed.tool && typeof seed.tool === 'object' ? seed.tool : null,
+    /** 模型自主调用 MCP 工具的记录：[{id,serverName,name,args,ok,elapsed,text}] */
+    toolCalls: Array.isArray(seed.toolCalls) ? seed.toolCalls : null
   }
 }
 

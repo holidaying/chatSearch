@@ -37,6 +37,22 @@
             <path d="M3 6h18" /><path d="M8 6V4h8v2" /><path d="M19 6l-1 14H6L5 6" />
           </svg>
         </button>
+        <div class="mcp-wrap">
+          <button type="button" class="icon-btn" :class="{ on: showTools }" @click="toggleTools">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+              <polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" />
+            </svg>
+            MCP 工具
+          </button>
+          <div v-if="showTools" class="mcp-pop">
+            <p v-if="!mcpServers.length" class="mcp-empty">还没有可用的 MCP 服务，请到「MCP 服务」页新增并拉取工具清单。</p>
+            <button v-for="s in mcpServers" :key="s.id" type="button" class="mcp-item" @click="openTools(s.id)">
+              <span class="mcp-name">{{ s.name }}</span>
+              <small>{{ s.toolCount ? `${s.toolCount} 个工具` : '未拉取工具' }}</small>
+            </button>
+          </div>
+        </div>
         <ChatSettings :settings="state.settings" @save="onSaveSettings" />
       </div>
     </header>
@@ -82,6 +98,15 @@
       @agent-change="onAgentChange"
     />
 
+    <!-- MCP 工具：会话内手动调用并把结果作为上下文插入 -->
+    <McpToolsDrawer
+      :open="!!toolsServerId"
+      :server-id="toolsServerId"
+      mode="chat"
+      @close="toolsServerId = ''"
+      @insert="onInsertTool"
+    />
+
     <Transition name="toast">
       <div v-if="tip" class="toast">{{ tip }}</div>
     </Transition>
@@ -98,12 +123,14 @@ import { useChatStore } from '@/composables/useChatStore'
 import { useAgentVars } from '@/composables/useAgentVars'
 import { copyText, safeFileName } from '@/utils/markdown'
 import { exportSessionDocx } from '@/utils/word'
+import McpToolsDrawer from '@/components/McpToolsDrawer.vue'
+import { useMcpStore } from '@/composables/useMcpStore'
 
 const emit = defineEmits(['image-click'])
 
 const {
   state, activeSession, activeAgent, isRemote,
-  sendMessage, stopStreaming, regenerateLast,
+  sendMessage, stopStreaming, regenerateLast, addToolMessage,
   loadMoreMessages, clearSessionMessages, updateSettings,
   modelChoices, chooseModel, directModel, activeModelId,
   ensureAgents, openAgentSession
@@ -127,6 +154,31 @@ const varsFilled = computed(() => {
 const varsTip = computed(() => (agent.value?.runtime?.kind === 'dify'
   ? '填写 Dify 应用的输入变量，随本次请求的 inputs 一并发送'
   : '填写智能体提示词变量，填写结果会替换进系统提示词后再送给大模型'))
+
+// ── MCP 工具（P4a：会话内手动调用，结果作为上下文插入）──
+const { enabledServers: mcpServers, ensureServers } = useMcpStore()
+const showTools = ref(false)
+const toolsServerId = ref('')
+
+function toggleTools() {
+  showTools.value = !showTools.value
+  if (showTools.value) ensureServers()
+}
+
+function openTools(id) {
+  showTools.value = false
+  toolsServerId.value = id
+}
+
+async function onInsertTool(payload) {
+  const res = await addToolMessage(payload)
+  if (res.ok) {
+    toolsServerId.value = ''
+    toast('已把工具结果插入会话，可在下一轮提问中引用')
+  } else {
+    toast(res.error || '插入失败')
+  }
+}
 
 function openVars() {
   if (!session.value || !agent.value) {
@@ -266,6 +318,26 @@ onMounted(() => { ensureAgents() })
 }
 .icon-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); background: rgba(255, 107, 53, 0.12); }
 .icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* MCP 工具入口：图标 + 文案，点击展开服务列表 */
+.mcp-wrap { position: relative; }
+.mcp-wrap .icon-btn { width: auto; padding: 0 10px; gap: 5px; font-size: 12.5px; }
+.mcp-wrap .icon-btn.on { color: var(--accent); border-color: var(--accent); background: rgba(255, 107, 53, 0.12); }
+.mcp-pop {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 30;
+  width: 240px; padding: 6px; display: flex; flex-direction: column; gap: 4px;
+  background: var(--card-bg); border: 1px solid var(--border-glow); border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+.mcp-empty { margin: 0; padding: 8px; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
+.mcp-item {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 8px 10px; border-radius: 9px; cursor: pointer; text-align: left;
+  background: transparent; border: 1px solid transparent; color: inherit;
+}
+.mcp-item:hover { background: rgba(0, 212, 255, 0.08); border-color: rgba(0, 212, 255, 0.22); }
+.mcp-name { font-size: 13px; color: var(--text-primary); }
+.mcp-item small { font-size: 11.5px; color: var(--text-muted); }
 
 .stream-bar {
   display: flex; align-items: center; gap: 8px;

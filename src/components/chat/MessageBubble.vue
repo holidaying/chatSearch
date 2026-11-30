@@ -6,6 +6,11 @@
           <circle cx="12" cy="8" r="4" /><path d="M4 20c0-4 4-6 8-6s8 2 8 6" />
         </svg>
       </template>
+      <template v-else-if="isTool">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+        </svg>
+      </template>
       <template v-else>
         <span class="bot-icon" v-html="agentIcon"></span>
       </template>
@@ -15,7 +20,7 @@
       <div class="meta">
         <span class="who">{{ who }}</span>
         <span class="time font-mono">{{ clock }}</span>
-        <span v-if="message.role !== 'user'" class="badge">
+        <span v-if="message.role !== 'user' && !isTool" class="badge">
           <template v-if="message.status === 'streaming'">生成中</template>
           <template v-else-if="message.status === 'aborted'">已停止</template>
           <template v-else-if="message.status === 'error'">失败</template>
@@ -27,15 +32,44 @@
       <div class="card">
         <!-- 思考过程 -->
         <ThinkingPanel
-          v-if="message.role !== 'user'"
+          v-if="message.role !== 'user' && !isTool"
           :reasoning="message.reasoning"
           :duration-ms="message.durationMs"
           :streaming="isStreaming && !message.content"
         />
 
+        <!-- 模型自主调用的 MCP 工具 -->
+        <div v-if="callItems.length" class="calls">
+          <p class="calls-title">MCP 工具调用（{{ callItems.length }}）</p>
+          <div
+            v-for="(c, i) in callItems"
+            :key="(c.id || '') + i"
+            class="call"
+            :class="{ fail: c.ok === false && !c.pending }"
+          >
+            <p class="tool-line">
+              <span class="call-state">{{ c.pending ? '调用中' : c.ok ? '成功' : '失败' }}</span>
+              <span>{{ c.serverName || 'MCP' }}</span>
+              <code>{{ c.name }}</code>
+              <span v-if="c.elapsed">· {{ c.elapsed }}ms</span>
+            </p>
+            <p v-if="formatArgs(c.args)" class="tool-args">入参：{{ formatArgs(c.args) }}</p>
+            <pre v-if="c.text" class="tool-out">{{ c.text }}</pre>
+          </div>
+        </div>
+
         <!-- 正文 -->
+        <div v-if="isTool" class="tool-box">
+          <p class="tool-line">
+            <span>{{ message.tool?.serverName || 'MCP' }}</span>
+            <code>{{ message.tool?.toolName || '' }}</code>
+            <span v-if="message.tool?.elapsed">· {{ message.tool.elapsed }}ms</span>
+          </p>
+          <p v-if="toolArgText" class="tool-args">入参：{{ toolArgText }}</p>
+          <pre class="tool-out">{{ message.content }}</pre>
+        </div>
         <MarkdownView
-          v-if="message.role !== 'user'"
+          v-else-if="message.role !== 'user'"
           :content="message.content"
           :streaming="isStreaming"
           @image-click="(it) => emit('image-click', [it], 0)"
@@ -79,7 +113,7 @@
           复制
         </button>
         <button
-          v-if="message.role !== 'user'"
+          v-if="message.role !== 'user' && !isTool"
           class="act"
           type="button"
           title="导出本条回复为 Word（.docx）"
@@ -91,7 +125,7 @@
           下载
         </button>
         <button
-          v-if="message.role !== 'user' && isLast"
+          v-if="message.role !== 'user' && !isTool && isLast"
           class="act"
           type="button"
           title="重新生成回答"
@@ -103,7 +137,7 @@
           重试
         </button>
         <button
-          v-if="message.role !== 'user' && message.status === 'aborted'"
+          v-if="message.role !== 'user' && !isTool && message.status === 'aborted'"
           class="act warn"
           type="button"
           @click="emit('regenerate')"
@@ -129,7 +163,23 @@ const emit = defineEmits(['copy', 'export-word', 'regenerate', 'image-click'])
 
 const images = computed(() => (Array.isArray(props.message.images) ? props.message.images.filter((i) => i?.url) : []))
 const isStreaming = computed(() => props.message.status === 'streaming')
-const who = computed(() => (props.message.role === 'user' ? '我' : props.agentName || '助手'))
+const isTool = computed(() => props.message.role === 'tool')
+const who = computed(() => {
+  if (props.message.role === 'user') return '我'
+  if (isTool.value) return `MCP 工具 · ${props.message.tool?.toolName || '结果'}`
+  return props.agentName || '助手'
+})
+function formatArgs(args) {
+  if (!args || typeof args !== 'object') return ''
+  const keys = Object.keys(args)
+  if (!keys.length) return '无入参'
+  return keys.map((k) => `${k}=${JSON.stringify(args[k])}`).join('，')
+}
+const toolArgText = computed(() => formatArgs(props.message.tool?.args))
+/** 模型自主发起的 function-calling 记录（P4b） */
+const callItems = computed(() =>
+  Array.isArray(props.message.toolCalls) ? props.message.toolCalls.filter((c) => c && c.name) : []
+)
 const clock = computed(() => {
   const ts = Number(props.message.createdAt)
   if (!ts) return ''
@@ -151,6 +201,12 @@ function onImgError(e) {
 <style scoped>
 .bubble { display: flex; gap: 12px; align-items: flex-start; animation: bubble-in 0.28s ease; }
 @keyframes bubble-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.bubble.tool {
+  max-width: 820px; padding: 14px 16px;
+  background: var(--card-bg); border: 1px solid rgba(0, 212, 255, 0.22);
+  border-radius: 4px 14px 14px 14px;
+}
+
 .bubble.user { flex-direction: row-reverse; }
 
 .avatar {
@@ -185,6 +241,36 @@ function onImgError(e) {
 }
 .bubble.is-error .card { border-color: rgba(255, 71, 87, 0.4); }
 .user-text { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 14.5px; line-height: 1.75; color: var(--text-primary); }
+
+.tool-box {
+  border: 1px solid var(--border-glow); border-radius: 10px;
+  background: rgba(0, 212, 255, 0.05); padding: 9px 11px;
+}
+.tool-line {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0;
+  font-size: 12px; color: var(--text-muted);
+}
+.tool-line code { padding: 1px 6px; border-radius: 5px; background: rgba(0, 212, 255, 0.12); color: var(--primary); font-size: 12px; }
+.tool-args { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); word-break: break-all; }
+.tool-out {
+  margin: 6px 0 0; max-height: 320px; overflow: auto;
+  white-space: pre-wrap; word-break: break-word; font-size: 13px; line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+.calls {
+  margin-bottom: 10px; padding: 9px 11px;
+  border: 1px dashed var(--border-glow); border-radius: 10px;
+  background: rgba(108, 92, 231, 0.07);
+}
+.calls-title { margin: 0 0 4px; font-size: 12px; color: var(--secondary); letter-spacing: 0.5px; }
+.call + .call { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(0, 212, 255, 0.12); }
+.call.fail .tool-line code { background: rgba(255, 71, 87, 0.14); color: var(--error); }
+.call-state {
+  padding: 1px 6px; border-radius: 5px; font-size: 11px;
+  background: rgba(0, 212, 255, 0.14); color: var(--primary);
+}
+.call.fail .call-state { background: rgba(255, 71, 87, 0.16); color: var(--error); }
 
 .err {
   display: flex; align-items: flex-start; gap: 6px; margin: 10px 0 0;

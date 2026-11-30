@@ -50,7 +50,9 @@ import {
   requestListAgents,
   DEFAULT_HUB_API_URL
 } from '@/api/agent'
-import { callProvider } from '@/api/provider'
+import { callProvider, toOpenAITools } from '@/api/provider'
+import { callTool } from '@/api/mcp'
+import { useMcpStore } from './useMcpStore'
 import { isDifyProvider } from '@/utils/modelStore'
 import { callDifyAgent } from '@/api/dify'
 import { useModelStore } from './useModelStore'
@@ -61,6 +63,97 @@ import { groupSessionsByTime } from '@/utils/timeGroup'
 
 /** 送给模型的历史消息条数上限（含本轮 user） */
 const CONTEXT_LIMIT = 20
+
+/** 一轮回答里最多允许几轮工具调用，防止模型反复调用工具停不下来 */
+const MCP_MAX_ROUNDS = 4
+/** 连续工具失败达到该次数就熔断，把错误交还给用户而不是继续烧 token */
+const MCP_MAX_FAIL_STREAK = 2
+/** 工具结果回喂给模型的最大字符数，超长截断（完整结果仍展示在气泡里） */
+const MCP_RESULT_LIMIT = 4000
+
+const { ensureServers: ensureMcpServers, chatTools } = useMcpStore()
+
+function parseToolArgs(raw) {
+  if (!raw) return {}
+  if (typeof raw === 'object') return raw
+  try {
+    const v = JSON.parse(raw)
+    return v && typeof v === 'object' ? v : {}
+  } catch (e) {
+    return {}
+  }
+}
+
+/**
+ * 本轮可用的 MCP 工具：仅 OpenAI 兼容直连模型开放 function-calling，
+ * 中枢/Dify 走的是各自的会话协议，不接受 tools 字段。
+ */
+async function resolveChatTools(cfg) {
+  if (!cfg || cfg.provider === 'dify' || isDifyProvider(cfg.provider)) return { specs: [], index: new Map() }
+  await ensureMcpServers()
+  const entries = chatTools.value || []
+  if (!entries.length) return { specs: [], index: new Map() }
+  const { tools, index } = toOpenAITools(entries)
+  return { specs: tools, index }
+}
+
+/**
+ * 执行模型发起的工具调用，产出 tool 消息与气泡展示记录。
+ * 记录先以 pending 推入 sink（气泡立刻显示「调用中」），返回后再就地更新字段。
+ * @param {{calls:Array, index:Map, signal?:AbortSignal, failStreak?:number, sink:Array}} params
+ * @returns {Promise<{toolMessages:Array, failStreak:number}>}
+ */
+async function runToolCalls({ calls, index, signal, failStreak = 0, sink }) {
+  const toolMessages = []
+  let streak = failStreak
+  for (const call of calls) {
+    // 部分网关不回传 tool_call_id，补一个本地 id，保证 assistant.tool_calls 与 tool 消息能对上
+    if (!call.id) call.id = `call_${Math.random().toString(36).slice(2, 10)}`
+    if (!call.type) call.type = 'function'
+    const hit = index.get(call.function?.name)
+    const args = parseToolArgs(call.function?.arguments)
+    const record = {
+      id: call.id || '',
+      serverName: hit?.serverName || '',
+      name: hit?.toolName || call.function?.name || '',
+      args,
+      ok: false,
+      elapsed: 0,
+      text: '',
+      pending: true
+    }
+    sink.push(record)
+    const finish = (text, ok) => {
+      record.pending = false
+      record.ok = ok
+      record.text = text
+      if (ok) streak = 0
+      else streak += 1
+      toolMessages.push({
+        role: 'tool',
+        tool_call_id: call.id || '',
+        content: ok
+          ? (String(text || '').slice(0, MCP_RESULT_LIMIT) || '（工具无文本输出）')
+          : `工具调用失败：${String(text || '').slice(0, 600)}`
+      })
+    }
+    if (signal?.aborted) {
+      finish('工具调用已取消', false)
+      break
+    }
+    if (!hit?.server) {
+      finish('未找到该工具所属的 MCP 服务', false)
+      continue
+    }
+    const res = await callTool(hit.server, hit.toolName, args, {
+      signal,
+      inject: hit.server.injectDefaults || {}
+    })
+    record.elapsed = res.elapsed || 0
+    finish(res.ok ? (res.text || '（工具无文本输出）') : (res.error || '调用失败'), !!res.ok)
+  }
+  return { toolMessages, failStreak: streak }
+}
 
 const state = reactive({
   ready: false,
@@ -500,8 +593,10 @@ export async function saveAgentVars(sessionId, values = {}) {
 
 /** 组装送给模型的上下文：智能体提示词里的 {{变量}} 用本会话填写值替换 */
 function buildContext() {
+  // role='tool'（MCP 手动调用结果）一并带上：provider 适配层会把它折叠成 user 轮次，
+  // 模型因此能读到工具输出，而不只是界面上看得到。
   const history = state.messages
-    .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.status !== 'streaming' && (m.content || m.images?.length))
+    .filter((m) => (m.role === 'user' || m.role === 'assistant' || m.role === 'tool') && m.status !== 'streaming' && (m.content || m.images?.length))
     .slice(-CONTEXT_LIMIT)
     .map((m) => ({ role: m.role, content: m.content, images: m.images }))
   const agent = activeAgent.value
@@ -581,7 +676,9 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
 
   /** 流式回调：只改内存，不做持久化 */
   const onReasoning = (_chunk, full) => { draft.reasoning = full }
-  const onDelta = (_chunk, full) => { draft.content = full }
+  // 多轮工具调用时，前一轮的正文要保留，新一轮的增量接在其后
+  let carried = ''
+  const onDelta = (_chunk, full) => { draft.content = carried + full }
 
   try {
     if (difyAgent) {
@@ -613,21 +710,63 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
       state.error = draft.error
     } else if (cfg) {
       // 直连用户配置的模型端点（OpenAI 兼容 / Anthropic / Dify，Dify 由 provider.js 委派 dify.js）
-      const res = await callProvider({
-        cfg, messages: context, thinking, signal, onDelta, onReasoning,
-        conversationId: useDify ? (session?.difyConversationId || '') : undefined
-      })
-      // Dify 多轮依赖 conversation_id，首轮返回后写回会话头，后续追问自动续接
-      if (useDify && res.conversationId && session && session.difyConversationId !== res.conversationId) {
-        session.difyConversationId = res.conversationId
-      }
-      if (res.aborted) draft.status = 'aborted'
-      else if (!res.ok) {
-        draft.status = 'error'
-        draft.error = res.error
-        state.error = res.error
-      } else if (res.images?.length) {
-        draft.images = res.images
+      // OpenAI 兼容分支可携带 MCP 工具，模型自主发起 function-calling（服务需在 MCP 页打开「允许会话调用」）
+      const { specs, index } = await resolveChatTools(cfg)
+      let ctx = context
+      let rounds = 0
+      let failStreak = 0
+      if (!Array.isArray(draft.toolCalls)) draft.toolCalls = []
+      for (;;) {
+        const res = await callProvider({
+          cfg, messages: ctx, thinking, signal, onDelta, onReasoning,
+          conversationId: useDify ? (session?.difyConversationId || '') : undefined,
+          tools: specs.length ? specs : undefined
+        })
+        // Dify 多轮依赖 conversation_id，首轮返回后写回会话头，后续追问自动续接
+        if (useDify && res.conversationId && session && session.difyConversationId !== res.conversationId) {
+          session.difyConversationId = res.conversationId
+        }
+        if (res.aborted) {
+          draft.status = 'aborted'
+          break
+        }
+        if (!res.ok) {
+          draft.status = 'error'
+          draft.error = res.error
+          state.error = res.error
+          break
+        }
+        if (res.images?.length) draft.images = res.images
+        const calls = (res.toolCalls || []).filter((c) => c?.function?.name)
+        // 模型没有再要工具，本轮即为最终回答
+        if (!calls.length) break
+        if (rounds >= MCP_MAX_ROUNDS) {
+          draft.status = 'error'
+          draft.error = `已达工具调用轮次上限（${MCP_MAX_ROUNDS} 轮），请缩小问题范围后重试。`
+          state.error = draft.error
+          break
+        }
+        rounds += 1
+        const ran = await runToolCalls({ calls, index, signal, failStreak, sink: draft.toolCalls })
+        failStreak = ran.failStreak
+        // 连续失败熔断，避免把 token 烧在同一个坏工具上
+        if (failStreak >= MCP_MAX_FAIL_STREAK) {
+          draft.status = 'error'
+          draft.error = `工具连续调用失败 ${failStreak} 次，已停止：${ran.toolMessages.slice(-1)[0]?.content || ''}`
+          state.error = draft.error
+          break
+        }
+        if (signal.aborted) {
+          draft.status = 'aborted'
+          break
+        }
+        // 把工具结果拼回上下文，下一轮的增量接在已有正文之后
+        carried = draft.content ? `${draft.content}\n\n` : ''
+        ctx = [
+          ...ctx,
+          { role: 'assistant', content: res.content || '', tool_calls: calls },
+          ...ran.toolMessages
+        ]
       }
     } else if (isRemote.value) {
       const res = await streamChatCompletion({
@@ -711,6 +850,33 @@ export async function regenerateLast({ thinking = state.settings.thinkingDefault
   return sendMessage({ text: lastUser.content, images: lastUser.images, thinking })
 }
 
+/**
+ * 插入一条 MCP 工具调用结果（P4a 手动调用）。
+ * 生成过程中不插入：此时 bucket 已被 sendMessage 锁定，插入会让落库顺序错乱。
+ * @param {{serverName:string, toolName:string, args?:Object, text:string, elapsed?:number}} payload
+ */
+export async function addToolMessage({ serverName = '', toolName = '', args = {}, text = '', elapsed = 0 } = {}) {
+  const content = String(text || '').trim()
+  if (state.sending) return { ok: false, error: '正在生成回答，请先停止后再插入工具结果' }
+  if (!content) return { ok: false, error: '工具没有返回可插入的文本内容' }
+  const sessionId = state.activeId || (await createSession({})).id
+  if (!state.activeId) await selectSession(sessionId)
+  const msg = createMessageRecord({
+    sessionId,
+    role: 'tool',
+    content,
+    status: 'done',
+    model: `MCP · ${serverName}`,
+    tool: { serverName, toolName, args: args && typeof args === 'object' ? args : {}, elapsed: Number(elapsed) || 0 }
+  })
+  state.messages.push(msg)
+  const session = state.sessions.find((s) => s.id === sessionId)
+  touchSession(session, `[工具 ${toolName}] ${derivePreview(msg)}`)
+  await persistSessions()
+  await idbSaveMessages(sessionId, state.messages)
+  return { ok: true, message: msg }
+}
+
 export { state }
 
 /**
@@ -745,6 +911,7 @@ export function useChatStore() {
     sendMessage,
     stopStreaming,
     regenerateLast,
+    addToolMessage,
     openAgentSession
   }
 }
