@@ -36,10 +36,16 @@ const routes = [
     meta: { title: '智能体' }
   },
   {
+    // MCP 服务：配置增删改查 + 工具清单 / 注册文件拉取
+    path: '/mcp',
+    name: 'MCP',
+    component: () => import('@/views/MCPView.vue'),
+    meta: { title: 'MCP 服务' }
+  },
+  {
     path: '/',
     redirect: '/query'
-  }
-]
+  }]
 
 const router = createRouter({
   history: createWebHistory(),
