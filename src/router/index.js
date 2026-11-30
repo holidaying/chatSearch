@@ -36,7 +36,7 @@ const routes = [
     meta: { title: '智能体' }
   },
   {
-    // MCP 服务：配置增删改查 + 工具清单 / 注册文件拉取
+    // MCP 服务：配置增删改查 + 工具清单拉取
     path: '/mcp',
     name: 'MCP',
     component: () => import('@/views/MCPView.vue'),

@@ -8,7 +8,7 @@
  *
  * 与业界通用 `mcpServers` JSON 格式双向兼容：
  *   { "mcpServers": { "dify_tools": { "url": "...", "headers": { "Authorization": "Bearer x" } } } }
- * 导出只写标准字段（url / headers），本系统私有字段（adminToken / allowInChat 等）不参与导出，
+ * 导出只写标准字段（url / headers），本系统私有字段（allowInChat / injectDefaults 等）不参与导出，
  * 以保证文件能直接粘贴进其他 MCP 客户端。
  */
 import { idbGet, idbSet } from './idb'
@@ -158,7 +158,6 @@ export function normalizeServer(raw) {
     url,
     headers,
     headersText: str(s.headersText) || serializeHeaders(headers),
-    adminToken: str(s.adminToken).trim(),
     enabled: s.enabled !== false,
     builtin: !!s.builtin,
     allowInChat: !!s.allowInChat,
@@ -326,7 +325,6 @@ export function formToPatch(form) {
     url: str(form?.url).trim(),
     headers: parseHeaderLines(headersText),
     headersText,
-    adminToken: str(form?.adminToken).trim(),
     enabled: form?.enabled !== false,
     allowInChat: !!form?.allowInChat,
     injectDefaults: parseHeaderLines(str(form?.injectDefaultsText)),
@@ -346,7 +344,6 @@ export function serverToForm(server) {
     name: str(s.name),
     url: str(s.url),
     headersText: str(s.headersText) || serializeHeaders(s.headers),
-    adminToken: str(s.adminToken),
     enabled: s.enabled !== false,
     allowInChat: !!s.allowInChat,
     injectDefaultsText: serializeHeaders(s.injectDefaults),

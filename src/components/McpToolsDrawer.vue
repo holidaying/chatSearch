@@ -18,13 +18,7 @@
             </div>
           </header>
 
-          <div class="td-tabs">
-            <button type="button" :class="{ on: tab === 'tools' }" @click="tab = 'tools'">工具清单<span v-if="server.toolCount" class="td-badge">{{ server.toolCount }}</span></button>
-            <button type="button" :class="{ on: tab === 'files' }" @click="switchFiles">注册文件<span v-if="skillItems.length" class="td-badge">{{ skillItems.length }}</span></button>
-          </div>
-
-          <!-- 工具清单 -->
-          <div v-if="tab === 'tools'" class="td-body">
+          <div class="td-body">
             <p v-if="server.toolsError" class="td-err">{{ server.toolsError }}</p>
             <div v-if="!server.tools.length && !server.toolsError" class="td-empty">还没有工具清单，点上方「重新拉取」</div>
             <div v-for="t in server.tools" :key="t.name" class="td-tool" :class="{ on: expanded === t.name }">
@@ -67,38 +61,6 @@
             </div>
             <button v-if="server.tools.length" class="td-export" type="button" @click="exportTools">导出工具清单 JSON</button>
           </div>
-
-          <!-- 注册文件 -->
-          <div v-else class="td-body">
-            <p class="td-tip">来源：<code>/mcp-api/admin/skills</code> 与 <code>/admin/skills/{name}/files</code>，需要「管理端 Token」正确；MCP 握手本身不校验该 token。</p>
-            <p v-if="skillsError" class="td-err">{{ skillsError }}</p>
-            <div v-if="skillsLoading" class="td-empty">正在拉取注册文件…</div>
-            <div v-else-if="!skillItems.length && !skillsError" class="td-empty">点下方按钮拉取该服务端注册的 skills</div>
-            <div v-for="it in skillItems" :key="it.name" class="td-tool">
-              <button class="td-tool-head" type="button" @click="toggle(`s:${it.name}`)">
-                <span class="td-tool-name">{{ it.name }}</span>
-                <span class="td-tool-desc">{{ metaSummary(it.meta) }}</span>
-                <svg class="td-caret" :class="{ on: expanded === `s:${it.name}` }" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="9 6 15 12 9 18" />
-                </svg>
-              </button>
-              <div v-if="expanded === `s:${it.name}`" class="td-tool-body">
-                <p v-if="it.error" class="td-warn">{{ it.error }}（仅展示 meta.json）</p>
-                <div v-for="blk in fileBlocks(it)" :key="blk.label" class="td-file">
-                  <div class="td-file-head">
-                    <span>{{ blk.label }}</span>
-                    <button type="button" @click="downloadOne(it.name, blk)">下载</button>
-                  </div>
-                  <pre class="td-pre small">{{ blk.content }}</pre>
-                </div>
-                <p v-if="it.missing && it.missing.length" class="td-warn">服务端缺失文件：{{ it.missing.join('、') }}</p>
-              </div>
-            </div>
-            <div class="td-foot-ops">
-              <button class="td-call" type="button" :disabled="skillsLoading" @click="loadFiles(true)">拉取注册文件</button>
-              <button v-if="skillItems.length" type="button" @click="exportSkills">导出为合并 JSON</button>
-            </div>
-          </div>
         </aside>
       </div>
     </Transition>
@@ -119,24 +81,18 @@ const props = defineProps({
 })
 const emit = defineEmits(['close', 'insert'])
 
-const { mcpState, findServer, refreshTools, callTool, loadSkills } = useMcpStore()
+const { findServer, refreshTools, callTool } = useMcpStore()
 const { show: toast } = useToast()
 
-const tab = ref('tools')
 const expanded = ref('')
 const args = ref({})
 const result = ref(null)
 const busy = ref(false)
 
 const server = computed(() => findServer(props.serverId))
-const skillsCache = computed(() => mcpState.skills[String(props.serverId)] || {})
-const skillItems = computed(() => skillsCache.value.items || [])
-const skillsLoading = computed(() => !!skillsCache.value.loading)
-const skillsError = computed(() => (!skillsLoading.value && skillsCache.value.ok === false ? skillsCache.value.error : ''))
 
 watch(() => props.open, (v) => {
   if (v) {
-    tab.value = 'tools'
     expanded.value = ''
     result.value = null
     args.value = {}
@@ -281,58 +237,6 @@ function exportTools() {
   downloadBlob(`${JSON.stringify(payload, null, 2)}\n`, `${safeFileName(s.name, 'mcp')}_tools_${stamp()}.json`, 'application/json;charset=utf-8')
   toast('工具清单已导出', 'success', 'header')
 }
-
-// ============ 注册文件 ============
-
-function switchFiles() {
-  tab.value = 'files'
-  if (!skillItems.value.length && !skillsLoading.value) loadFiles(false)
-}
-
-async function loadFiles(force) {
-  if (!server.value) return
-  const res = await loadSkills(server.value.id, { force })
-  if (!res.ok) toast(res.error, 'error', 'header')
-}
-
-function metaSummary(meta) {
-  if (!meta || typeof meta !== 'object') return '无 meta.json'
-  const bits = [meta.name, meta.description, meta.version].filter((x) => typeof x === 'string' && x)
-  return bits.join(' · ').slice(0, 90) || `${Object.keys(meta).length} 个字段`
-}
-
-function fileBlocks(it) {
-  const files = it.files || {}
-  const out = [{ label: 'meta.json', content: JSON.stringify(it.meta ?? {}, null, 2), raw: JSON.stringify(it.meta ?? {}, null, 2), ext: 'json' }]
-  const known = [
-    ['mcp_tool.py', 'mcp_tool.py', 'py'],
-    ['bot.js', 'bot.js', 'js']
-  ]
-  for (const [key, label, ext] of known) {
-    const content = files[key]
-    if (typeof content === 'string' && content) out.push({ label, content, raw: content, ext })
-  }
-  for (const [key, content] of Object.entries(files)) {
-    if (known.some(([k]) => k === key)) continue
-    if (typeof content === 'string') out.push({ label: key, content, raw: content, ext: key.split('.').pop() || 'txt' })
-  }
-  return out
-}
-
-function downloadOne(name, blk) {
-  downloadBlob(blk.raw, `${safeFileName(name, 'skill')}.${blk.ext}`, 'text/plain;charset=utf-8')
-}
-
-function exportSkills() {
-  const s = server.value
-  const payload = {
-    server: { name: s.name, url: s.url },
-    fetchedAt: new Date().toISOString(),
-    skills: skillItems.value.map((it) => ({ name: it.name, meta: it.meta, files: it.files, missing: it.missing, error: it.error }))
-  }
-  downloadBlob(`${JSON.stringify(payload, null, 2)}\n`, `${safeFileName(s.name, 'mcp')}_skills_${stamp()}.json`, 'application/json;charset=utf-8')
-  toast('注册文件已合并导出', 'success', 'header')
-}
 </script>
 
 <style scoped>
@@ -361,15 +265,9 @@ function exportSkills() {
 .td-head-ops button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
 .td-head-ops button:disabled { opacity: 0.5; cursor: not-allowed; }
 .td-x { width: 28px; height: 28px; display: grid; place-items: center; background: transparent !important; border-color: rgba(184, 212, 238, 0.2) !important; }
-.td-tabs { display: flex; gap: 4px; padding: 10px 18px 0; }
-.td-tabs button { font-size: 13px; padding: 7px 14px; border: none; border-bottom: 2px solid transparent; background: transparent; color: var(--text-muted); cursor: pointer; }
-.td-tabs button.on { color: var(--primary); border-bottom-color: var(--primary); }
-.td-badge { margin-left: 5px; font-size: 10.5px; padding: 0 5px; border-radius: 10px; background: rgba(0, 212, 255, 0.16); color: var(--primary); }
 .td-body { flex: 1; overflow: auto; padding: 14px 18px 24px; display: flex; flex-direction: column; gap: 10px; }
-.td-empty, .td-tip { font-size: 12px; color: var(--text-muted); line-height: 1.6; }
-.td-tip code { color: var(--primary); font-family: Consolas, monospace; }
+.td-empty { font-size: 12px; color: var(--text-muted); line-height: 1.6; }
 .td-err { font-size: 12px; color: var(--error); background: rgba(255, 71, 87, 0.08); border: 1px solid rgba(255, 71, 87, 0.25); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; }
-.td-warn { font-size: 11.5px; color: var(--warning); }
 
 .td-tool { border: 1px solid rgba(0, 212, 255, 0.14); background: rgba(10, 16, 34, 0.66); border-radius: 10px; overflow: hidden; }
 .td-tool.on { border-color: rgba(0, 212, 255, 0.34); }
@@ -392,11 +290,10 @@ function exportSkills() {
 .td-check { width: 16px; height: 16px; accent-color: var(--primary); }
 .td-noparam { font-size: 12px; color: var(--text-muted); }
 .td-call-row { display: flex; flex-wrap: wrap; gap: 6px; }
-.td-call-row button, .td-foot-ops button, .td-export { font-size: 12px; padding: 6px 11px; border-radius: 7px; cursor: pointer; border: 1px solid rgba(184, 212, 238, 0.22); background: transparent; color: var(--text-secondary); }
-.td-call-row button:hover:not(:disabled), .td-foot-ops button:hover:not(:disabled), .td-export:hover { border-color: var(--primary); color: var(--primary); }
+.td-call-row button, .td-export { font-size: 12px; padding: 6px 11px; border-radius: 7px; cursor: pointer; border: 1px solid rgba(184, 212, 238, 0.22); background: transparent; color: var(--text-secondary); }
+.td-call-row button:hover:not(:disabled), .td-export:hover { border-color: var(--primary); color: var(--primary); }
 .td-call { border-color: rgba(0, 255, 136, 0.4) !important; color: var(--secondary) !important; }
 .td-call:disabled { opacity: 0.5; cursor: not-allowed; }
-.td-foot-ops { display: flex; gap: 8px; flex-wrap: wrap; }
 .td-export { align-self: flex-start; margin-top: 4px; border-color: rgba(0, 212, 255, 0.35); color: var(--primary); }
 
 .td-result { border: 1px solid rgba(0, 255, 136, 0.25); border-radius: 9px; background: rgba(0, 255, 136, 0.05); }
@@ -404,10 +301,6 @@ function exportSkills() {
 .td-result-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; font-size: 11.5px; color: var(--text-secondary); }
 .td-result-bar button { font-size: 11.5px; padding: 3px 9px; border-radius: 6px; border: 1px solid rgba(0, 212, 255, 0.35); background: transparent; color: var(--primary); cursor: pointer; }
 .td-pre { margin: 0; padding: 10px; font-size: 12px; line-height: 1.55; font-family: Consolas, monospace; color: var(--text-primary); white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
-.td-pre.small { max-height: 240px; font-size: 11.5px; background: rgba(4, 8, 18, 0.6); border-radius: 8px; }
-.td-file-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--primary); font-family: Consolas, monospace; }
-.td-file-head button { font-size: 11px; padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(184, 212, 238, 0.24); background: transparent; color: var(--text-secondary); cursor: pointer; }
-.td-file { display: flex; flex-direction: column; gap: 5px; }
 
 .td-slide-enter-active, .td-slide-leave-active { transition: opacity 0.2s ease; }
 .td-slide-enter-active .td-panel, .td-slide-leave-active .td-panel { transition: transform 0.24s ease; }

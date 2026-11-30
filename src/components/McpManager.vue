@@ -71,11 +71,6 @@
                 <small class="mm-hint">每行一条 <code>Key: Value</code>（也支持 <code>Key=Value</code>），<code>#</code> 开头为注释。注意：znt-server 的 <code>/mcp</code> 当前不校验该头，主要用于第三方 MCP 网关</small>
               </label>
               <label class="mm-field">
-                <span class="mm-label">管理端 Token</span>
-                <input v-model.trim="form.adminToken" placeholder="留空则复用上面的 Authorization" />
-                <small class="mm-hint">拉取 skills 注册文件（<code>/admin/skills</code>）用，与 MCP 握手无关</small>
-              </label>
-              <label class="mm-field">
                 <span class="mm-label">默认工具入参</span>
                 <textarea v-model="form.injectDefaultsText" rows="2" spellcheck="false" placeholder="agent_access_token: 你的中枢访问令牌"></textarea>
                 <small class="mm-hint">调用工具时自动并入这些入参。znt-server 的天气/gitee 工具要求 <code>agent_access_token</code>，不填模型会反复重试</small>
