@@ -66,7 +66,7 @@
             <footer class="card-ops">
               <button type="button" :disabled="!!busy(s.id)" @click="onProbe(s)">{{ busy(s.id) === 'probe' ? '探测中…' : '健康探测' }}</button>
               <button type="button" :disabled="busy(s.id) || s.enabled === false" @click="onTools(s)">{{ busy(s.id) === 'tools' ? '拉取中…' : '拉取工具' }}</button>
-              <button type="button" class="primary" @click="openDrawer(s.id)">查看清单 / 注册文件</button>
+              <button type="button" class="primary" @click="openDrawer(s.id)">查看清单</button>
             </footer>
           </article>
         </div>

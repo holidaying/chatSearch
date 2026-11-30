@@ -6,7 +6,7 @@
  *
  * 消费方：
  *   views/MCPView.vue + components/McpManager.vue → 配置增删改查 / 导入导出
- *   components/McpToolsDrawer.vue → 工具清单、skills 注册文件、手动调用
+ *   components/McpToolsDrawer.vue → 工具清单、手动调用
  *   composables/useChatStore.js → P4 会话内调用工具
  */
 import { reactive, computed } from 'vue'
@@ -26,7 +26,7 @@ import {
   listEnabled,
   collectChatTools
 } from '@/utils/mcpStore'
-import { probeServer, fetchTools as fetchMcpTools, callTool as callMcpTool, fetchAdminSkills, fetchSkillFiles } from '@/api/mcp'
+import { probeServer, fetchTools as fetchMcpTools, callTool as callMcpTool } from '@/api/mcp'
 
 const state = reactive({
   loaded: false,
@@ -35,10 +35,8 @@ const state = reactive({
   error: '',
   /** MCP 服务配置列表 */
   list: [],
-  /** 进行中的异步操作：serverId → 'probe' | 'tools' | 'skills' | 'call' */
-  busy: {},
-  /** 管理端 skills 缓存：serverId → { ok, items:[{name,meta,files,missing}], error, at } */
-  skills: {}
+  /** 进行中的异步操作：serverId → 'probe' | 'tools' | 'call' */
+  busy: {}
 })
 
 let loadPromise = null
@@ -60,7 +58,6 @@ export function useMcpStore() {
     probe,
     refreshTools,
     callTool,
-    loadSkills,
     findServer,
     serverToForm,
     formToPatch,
@@ -180,7 +177,6 @@ export async function removeServer(id) {
   if (!cur) return { ok: false, error: '服务不存在' }
   state.list = dropServer(state.list, id)
   delete state.busy[String(id)]
-  delete state.skills[String(id)]
   await persist()
   return { ok: true, name: cur.name }
 }
@@ -269,47 +265,6 @@ export async function callTool(id, toolName, args = {}, { signal } = {}) {
     return await callMcpTool(cur, toolName, args, { signal, inject: cur.injectDefaults })
   } finally {
     setBusy(id, '')
-  }
-}
-
-// ============ skills 注册文件（P3） ============
-
-/**
- * 拉取 znt-server 的 skills 注册文件。
- * 先取清单（meta.json 集合），再逐个取源码文件；单个技能取不到不影响其余。
- */
-export async function loadSkills(id, { force = false } = {}) {
-  const cur = findServer(id)
-  if (!cur) return { ok: false, error: '服务不存在' }
-  const key = String(id)
-  if (!force && state.skills[key]?.ok) return { ok: true, items: state.skills[key].items }
-  if (isBusy(id, 'skills')) return { ok: false, error: '正在拉取注册文件' }
-  setBusy(id, 'skills')
-  state.skills[key] = { ...(state.skills[key] || {}), ok: false, loading: true, error: '' }
-  try {
-    const metaMap = await fetchAdminSkills(cur)
-    const entries = metaMap && typeof metaMap === 'object' ? Object.entries(metaMap) : []
-    const items = []
-    for (const [name, meta] of entries) {
-      const row = { name, meta, files: {}, missing: [], error: '' }
-      try {
-        const detail = await fetchSkillFiles(cur, name)
-        row.files = (detail && detail.files) || {}
-        row.missing = (detail && detail.missing) || []
-        if (detail && detail.meta && typeof detail.meta === 'object') row.meta = detail.meta
-      } catch (e) {
-        // 只读接口尚未部署时降级：仍有 meta.json，不阻断整页
-        row.error = e?.message || '源码文件接口不可用'
-      }
-      items.push(row)
-    }
-    state.skills[key] = { ok: true, items, error: '', at: Date.now(), loading: false }
-    return { ok: true, items }
-  } catch (e) {
-    state.skills[key] = { ok: false, items: [], error: e?.message || '拉取失败', at: Date.now(), loading: false }
-    return { ok: false, error: state.skills[key].error }
-  } finally {
-    setBusy(key, '')
   }
 }
 

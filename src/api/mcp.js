@@ -14,7 +14,7 @@
  * 服务端重启后旧 session 会变「鬼魂」，持久化只会带来迷惑报错。
  */
 import { readSse } from './provider'
-import { normalizeMcpUrl, MCP_PROXY_PREFIX } from '@/utils/mcpStore'
+import { normalizeMcpUrl } from '@/utils/mcpStore'
 
 export { normalizeMcpUrl }
 
@@ -299,72 +299,6 @@ export async function probeServer(server, { signal } = {}) {
   }
 }
 
-// ============ znt-server 管理端（skills 注册文件） ============
-
-/**
- * 由 MCP 地址推导管理端根地址：/mcp-api/mcp/ → /mcp-api/admin；
- * 绝对地址则取 origin + /admin（大概率被 CORS 拦，错误文案会指向代理）。
- */
-export function deriveAdminBase(url) {
-  const raw = str(url).trim()
-  if (!raw) return ''
-  if (raw.startsWith('/')) {
-    // 必须匹配「路径段」的 /mcp，否则 /mcp-api 自身会被当成 /mcp 而丢掉代理前缀
-    const m = /\/mcp(\/|$)/.exec(raw)
-    const prefix = m ? raw.slice(0, m.index) : ''
-    return `${prefix || MCP_PROXY_PREFIX}/admin`
-  }
-  try {
-    const u = new URL(raw)
-    return `${u.origin}/admin`
-  } catch (e) {
-    return ''
-  }
-}
-
-async function adminGet(server, path, signal) {
-  const base = deriveAdminBase(server?.url)
-  if (!base) throw new Error('无法从 MCP 地址推导管理端地址')
-  const headers = { Accept: 'application/json' }
-  const token = str(server?.adminToken)
-  const auth = token || str((server?.headers || {}).Authorization)
-  if (auth) headers.Authorization = /^Bearer /i.test(auth) ? auth : `Bearer ${auth}`
-  const { signal: merged, dispose } = withTimeout(signal, MCP_TIMEOUT)
-  try {
-    const resp = await fetch(`${base}${path}`, { method: 'GET', headers, signal: merged })
-    let data = null
-    try {
-      data = await resp.json()
-    } catch (e) {
-      data = null
-    }
-    if (!resp.ok) {
-      const detail = (data && (data.detail || data.message)) || `HTTP ${resp.status}`
-      const err = new Error(typeof detail === 'string' ? detail : JSON.stringify(detail))
-      err.status = resp.status
-      throw err
-    }
-    // 后端统一包 {code,data,msg}，取 data
-    if (data && typeof data === 'object' && 'code' in data) {
-      if (Number(data.code) !== 0 && Number(data.code) !== 200) throw new Error(str(data.msg) || `接口返回 code=${data.code}`)
-      return data.data
-    }
-    return data
-  } finally {
-    dispose()
-  }
-}
-
-/** GET /admin/skills → { 技能名: meta.json 内容 } */
-export function fetchAdminSkills(server, { signal } = {}) {
-  return adminGet(server, '/skills', signal)
-}
-
-/** GET /admin/skills/{name}/files → 含 meta.json / mcp_tool.py / bot.js 原文 */
-export function fetchSkillFiles(server, scriptName, { signal } = {}) {
-  return adminGet(server, `/skills/${encodeURIComponent(scriptName)}/files`, signal)
-}
-
 // ============ 错误归一化 ============
 
 /**
@@ -376,7 +310,7 @@ export function friendlyMcpError(e, url) {
   if (e?.name === 'TypeError' || /failed to fetch|networkerror|load failed|err_failed|network request failed/i.test(raw)) {
     return `无法连接 ${url || 'MCP 地址'}：多半是浏览器跨域被拦（服务端未开 CORS）。本机服务请改用 dev 代理地址，例如 ${normalizeMcpUrl('/mcp-api/mcp/')}（需已在 vite.config.js 配置 /mcp-api → http://localhost:8000）`
   }
-  if (/401|unauthorized/i.test(raw)) return `未授权（401）：管理接口需要正确的 adminToken，MCP 握手本身不校验 Bearer`
+  if (/401|unauthorized/i.test(raw)) return `未授权（401）：服务端要求鉴权，检查「附加请求头」里的 Authorization 是否正确`
   if (/403|forbidden/i.test(raw)) return `禁止访问（403）：检查 token 权限或来源地址白名单`
   if (/404/i.test(raw)) return `端点不存在（404）：确认地址形如 ${normalizeMcpUrl('/mcp-api/mcp/')}，且服务端已挂载 /mcp`
   if (/406/i.test(raw)) return `406：请求头 Accept 必须同时包含 application/json 与 text/event-stream（本客户端已内置，若仍报错说明中间层改写了 Accept）`
