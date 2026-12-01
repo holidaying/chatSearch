@@ -13,7 +13,7 @@
  *   onReasoning / onDelta 只改内存对象（正文以纯文本渲染，避免逐 token 跑 markdown），
  *   结束（done / aborted / error）后再整体落库。
  */
-import { reactive, computed } from 'vue'
+import { reactive, computed, ref } from 'vue'
 import {
   loadSessions as idbLoadSessions,
   saveSessions as idbSaveSessions,
@@ -45,6 +45,7 @@ import {
 import {
   findAgent,
   registerAgents,
+  resolveAgentRuntime,
   requestCreateAgentSession,
   requestHubAgents,
   requestListAgents,
@@ -54,7 +55,9 @@ import { callProvider, toOpenAITools } from '@/api/provider'
 import { callTool } from '@/api/mcp'
 import { useMcpStore } from './useMcpStore'
 import { isDifyProvider } from '@/utils/modelStore'
-import { callDifyAgent } from '@/api/dify'
+import { bindOf, ensureBindsLoaded, postProcessOf } from '@/utils/hubBindStore'
+import { getHubToken, hubLogin } from '@/api/hub'
+import { callDifyAgent, difyUserForAgent, setDifyAccessTokenProvider, fetchAppInputForm, runtimeToCfg, DIFY_CHAT_INPUTS } from '@/api/dify'
 import { useModelStore } from './useModelStore'
 import { useAgentStore } from './useAgentStore'
 import { pendingVars, openVarsDialog, closeVarsDialog } from './useAgentVars'
@@ -73,6 +76,85 @@ const MCP_RESULT_LIMIT = 4000
 
 const { ensureServers: ensureMcpServers, chatTools } = useMcpStore()
 
+/**
+ * 用户在输入框通过 / 显式选定、待随下一条消息强制调用的 MCP 工具。
+ * 选中态跨组件共享（输入框显示 chip，发送链路读取并消费），发送后清空。
+ * 结构：{ serverId, serverName, tool:{name,description,inputSchema}, server }
+ */
+const selectedMcpTool = ref(null)
+export function setSelectedMcpTool(entry) { selectedMcpTool.value = entry || null }
+export function clearSelectedMcpTool() { selectedMcpTool.value = null }
+
+/** 从字段的 default / enum / description 推断一个可用默认值（用于补齐必填的「类型选择器」类字段） */
+function defaultForProp(prop) {
+  if (!prop || typeof prop !== 'object') return undefined
+  if (prop.default !== undefined) return prop.default
+  if (Array.isArray(prop.enum) && prop.enum.length) return prop.enum[0]
+  const desc = String(prop.description || '')
+  if (!desc) return undefined
+  // 去掉「查询类型：只能从」这类前导词与「中选择」这类尾缀
+  let s = desc.replace(/^.*?(只能从|取值为|取值|可选(?:值)?|选项(?:为|是)?|包括|类型[:：]?)\s*/, '')
+  s = s.replace(/\s*(中选择|中选取|选择|选取|之一|等(?:[。，]|$)).*$/, '')
+  const parts = s.split(/\s*[/、,，|；;]\s*/).map((x) => x.trim()).filter(Boolean)
+  if (parts.length >= 2) {
+    // 优先「关键词/通用」类兜底值，否则取第一个
+    const generic = parts.find((p) => /关键词|关键字|keyword|通用|全部|姓名|name|key/i.test(p))
+    return generic || parts[0]
+  }
+  // 形如「查询类型: 身份证」的单值描述
+  if (parts.length === 1) {
+    const v = parts[0]
+    if (v && v.length <= 24 && !/[。，.！？!?]/.test(v)) return v
+  }
+  return undefined
+}
+
+/**
+ * 把用户输入的自由文本映射成 tool 入参（启发式）：
+ * 1) 唯一必填的文本类字段 → 文本直接填它；
+ * 2) 否则选「最像内容」的字段（query/content/keyword…），刻意避开 *Type 这类「类型选择器」；
+ * 3) 其余必填字段若能从 schema 的 default/enum/description 推断出默认值，一并补齐，避免 Pydantic missing 报错。
+ */
+function textToToolArgs(inputSchema, text) {
+  const props = (inputSchema && inputSchema.properties && typeof inputSchema.properties === 'object')
+    ? inputSchema.properties : {}
+  const keys = Object.keys(props)
+  if (!keys.length) return {}
+  const required = Array.isArray(inputSchema.required)
+    ? inputSchema.required.filter((k) => props[k]) : []
+  // 字符串 / 数值 / 未声明类型 / anyOf[string,int,number] 都算「可放文本」的字段
+  const isTextable = (k) => {
+    const p = props[k]
+    if (!p) return false
+    if (!p.type || p.type === 'string' || p.type === 'integer' || p.type === 'number') return true
+    if (Array.isArray(p.anyOf)) return p.anyOf.some((s) => s && (s.type === 'string' || s.type === 'integer' || s.type === 'number'))
+    return false
+  }
+  const reqText = required.filter(isTextable)
+  // 1) 唯一必填文本字段
+  if (reqText.length === 1) return { [reqText[0]]: text }
+  // 2) 选目标字段：避开类型选择器，偏好内容语义名
+  const TYPE_HINT = /type|kind|category|mode|类别|类型|分类/i
+  const PREF = ['content', 'query', 'keyword', 'question', 'prompt', 'message', 'input', 'text', 'search', 'q', 'name', 'url', 'city', 'number', 'card']
+  const score = (k) => {
+    if (TYPE_HINT.test(k)) return -100
+    const kl = k.toLowerCase()
+    let s = 0
+    PREF.forEach((p, i) => { if (kl.includes(p)) s += (PREF.length - i) })
+    return s
+  }
+  const pool = reqText.length ? reqText : keys.filter(isTextable)
+  const target = [...pool].sort((a, b) => score(b) - score(a))[0] || keys[0]
+  const args = { [target]: text }
+  // 3) 补齐其余必填字段的默认值
+  for (const k of required) {
+    if (k === target || args[k] !== undefined) continue
+    const def = defaultForProp(props[k])
+    if (def !== undefined) args[k] = def
+  }
+  return args
+}
+
 function parseToolArgs(raw) {
   if (!raw) return {}
   if (typeof raw === 'object') return raw
@@ -81,6 +163,102 @@ function parseToolArgs(raw) {
     return v && typeof v === 'object' ? v : {}
   } catch (e) {
     return {}
+  }
+}
+
+/**
+ * 把用户在「数据源设置」里配置的 agent_access_token 注入到 MCP 工具参数里。
+ * 仅当配置非空且参数尚未显式提供该字段时才注入，不覆盖模型/用户传的显式值。
+ * 同时作用于「/ 显式选工具」和「模型自主 function-calling」两条调用链路。
+ */
+function applyMcpAccessToken(args) {
+  const token = state && state.settings && state.settings.mcpAgentAccessToken
+  if (!token || !args || typeof args !== 'object') return args
+  const cur = args.agent_access_token
+  if (cur === undefined || cur === null || cur === '') {
+    args.agent_access_token = token
+  }
+  return args
+}
+
+/** 校验参数是否覆盖了 schema 的全部必填字段（空串/空值视为缺失） */
+function hasAllRequired(inputSchema, args) {
+  const required = Array.isArray(inputSchema?.required) ? inputSchema.required : []
+  if (!required.length) return true
+  return required.every((k) => {
+    const v = args && args[k]
+    if (v === undefined || v === null) return false
+    if (typeof v === 'string' && !v.trim()) return false
+    return true
+  })
+}
+
+/** 从模型返回文本里抠出第一个 JSON 对象（兼容 ```json 代码块包裹与前后说明文字） */
+function extractJsonObject(text) {
+  const s = String(text || '')
+  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  const body = fence ? fence[1] : s
+  const start = body.indexOf('{')
+  if (start < 0) return null
+  let depth = 0, inStr = false, esc = false
+  for (let i = start; i < body.length; i++) {
+    const ch = body[i]
+    if (esc) { esc = false; continue }
+    if (ch === '\\') { esc = true; continue }
+    if (ch === '"') { inStr = !inStr; continue }
+    if (inStr) continue
+    if (ch === '{') depth++
+    else if (ch === '}') {
+      depth--
+      if (depth === 0) {
+        try { return JSON.parse(body.slice(start, i + 1)) } catch (e) { return null }
+      }
+    }
+  }
+  return null
+}
+
+/** 把 agent_access_token 从 schema 里剔除，避免让模型去猜它的值（由客户端统一注入） */
+function stripTokenFromSchema(inputSchema) {
+  if (!inputSchema || typeof inputSchema !== 'object') return inputSchema
+  const props = inputSchema.properties && typeof inputSchema.properties === 'object'
+    ? { ...inputSchema.properties } : inputSchema.properties
+  if (props && props.agent_access_token) delete props.agent_access_token
+  const required = Array.isArray(inputSchema.required)
+    ? inputSchema.required.filter((k) => k !== 'agent_access_token') : inputSchema.required
+  return { ...inputSchema, properties: props, required }
+}
+
+/** 工具返回的错误是否属于「参数校验失败」，是的话值得让模型重绑参数再试一次 */
+function isArgValidationError(msg) {
+  return /missing_argument|missing required|validation error|field required|unexpected keyword|extra fields?|invalid.*argument|参数.*(缺失|错误|无效)|缺少.*参数/i.test(String(msg || ''))
+}
+
+/**
+ * 让大模型根据工具 inputSchema + 用户文本生成参数 JSON。
+ * 纯 schema 驱动：任何新增 MCP 工具都能自动适配，无需逐工具写兼容代码。
+ * 解析失败或模型不可用时返回 null，调用方回落启发式结果。
+ */
+async function llmBindToolArgs({ cfg, inputSchema, text, signal }) {
+  if (!cfg || !cfg.baseUrl || !cfg.apiKey) return null
+  try {
+    const schemaJson = JSON.stringify(stripTokenFromSchema(inputSchema) || { type: 'object', properties: {} })
+    const messages = [
+      {
+        role: 'system',
+        content: '你是一个工具参数提取器。根据给定的 JSON Schema 与用户输入，生成调用该工具所需的参数对象。'
+          + '要求：只输出一个 JSON 对象，不要输出 markdown 代码块标记、不要任何解释文字；'
+          + '用户输入无法直接满足的必填字段，按字段描述给出合理默认值，不得省略必填字段；'
+          + '只能使用 schema 中定义的字段名。'
+      },
+      { role: 'user', content: `工具参数 Schema:\n${schemaJson}\n\n用户输入:\n${text}` }
+    ]
+    const res = await callProvider({ cfg, messages, thinking: false, stream: false, signal })
+    if (!res.ok) return null
+    const obj = extractJsonObject(res.content || res.reasoning || '')
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null
+  } catch (e) {
+    return null
   }
 }
 
@@ -112,6 +290,7 @@ async function runToolCalls({ calls, index, signal, failStreak = 0, sink }) {
     if (!call.type) call.type = 'function'
     const hit = index.get(call.function?.name)
     const args = parseToolArgs(call.function?.arguments)
+    applyMcpAccessToken(args)
     const record = {
       id: call.id || '',
       serverName: hit?.serverName || '',
@@ -177,6 +356,17 @@ const state = reactive({
 
 let abortCtrl = null
 let initPromise = null
+/** 工作流「每次运行确认入参」：被闸门按住的那条消息，以及「本次已确认」标记 */
+let pendingWorkflowSend = null
+let confirmVarsForNextSend = false
+
+/** 取消被按住的那条消息（弹窗点「稍后填写」或从变量角标手动打开时调用） */
+export function cancelPendingWorkflowSend() {
+  pendingWorkflowSend = null
+}
+
+// Dify 应用若把 agent_access_token 声明为必填输入，统一用「数据源设置」里那一份补齐
+setDifyAccessTokenProvider(() => (state.settings && state.settings.mcpAgentAccessToken) || '')
 
 // ============ 派生 ============
 
@@ -221,7 +411,7 @@ export function initChat() {
     state.loading = true
     state.error = ''
     try {
-      const [settings] = await Promise.all([loadSettings(), ensureModels(), ensureLocalAgents()])
+      const [settings] = await Promise.all([loadSettings(), ensureModels(), ensureLocalAgents(), ensureBindsLoaded()])
       state.settings = settings
       let sessions = await idbLoadSessions()
       // 首次进入本地模式：灌入演示会话，便于直接观察「按时间分组」效果
@@ -462,11 +652,14 @@ export async function clearSessionMessages(sessionId = state.activeId) {
  */
 export async function ensureAgents(force = false) {
   // 已加载且非强制刷新时直接复用：本地增删改由 onAgentListChanged 同步重建，
-  // 避免每次进页面都打一次中枢 listPage（它会触发远程同步，响应偏慢）
-  if (!force && state.agents.length) return state.agents
+  // 避免每次进页面都打一次中枢 listPage（它会触发远程同步，响应偏慢）。
+  // 必须叠加 networkLayerLoaded：initChat 只拼装本地通用智能体，若只看
+  // state.agents.length，先进 /chat 再进 /agent 会永久短路，业务智能体分组为空。
+  if (!force && networkLayerLoaded && state.agents.length) return state.agents
   await ensureLocalAgents(force)
   remoteExtras = await loadRemoteExtras()
   hubAgentsCache = await loadHubAgents()
+  networkLayerLoaded = true
   composeAgents()
   return state.agents
 }
@@ -475,6 +668,8 @@ export async function ensureAgents(force = false) {
 // 本地列表变化（增删改）由 useAgentStore 广播后重新拼装，无需重新请求网络。
 let remoteExtras = []
 let hubAgentsCache = []
+// 远程 + 中枢两层是否真正请求过（与 state.agents 是否非空无关）
+let networkLayerLoaded = false
 
 /** 本地通用智能体（editable）+ 远程增量 + 中枢业务智能体 */
 function composeAgents() {
@@ -503,7 +698,15 @@ async function loadRemoteExtras() {
 /** 拉取中枢业务智能体；任何失败只写 agentsError 并返回空数组 */
 async function loadHubAgents() {
   state.agentsError = ''
-  const res = await requestHubAgents({ apiUrl: state.settings.hubApiUrl || DEFAULT_HUB_API_URL })
+  const apiUrl = state.settings.hubApiUrl || DEFAULT_HUB_API_URL
+  // 已经进过系统的人不会再走登录页，这里补一次静默中枢登录，避免 /agent/list 匿名 401
+  if (!getHubToken()) await hubLogin(null, null, { apiUrl })
+  let res = await requestHubAgents({ apiUrl })
+  // token 过期同样报 401/未登录，重登一次再取
+  if (!res.ok && /(401|未登录|登录已过期)/.test(String(res.error || ''))) {
+    await hubLogin(null, null, { apiUrl })
+    res = await requestHubAgents({ apiUrl })
+  }
   if (!res.ok) {
     state.agentsError = `业务智能体加载失败：${briefError(res.error)}`
     return []
@@ -528,6 +731,9 @@ export async function openAgentSession(agentId) {
   if (!agentId) return null
   // 确保本地智能体已就绪，否则 findAgent 只能回退出厂定义，拿不到用户改过的提示词
   await ensureLocalAgents()
+  // 每次进入某个智能体的会话都重新探测一次入参：Dify 应用改过变量（增删/改名）后，
+  // 内存缓存还是旧的，会表现为「明明改了两个变量，弹窗只有一个」
+  await syncDifyInputSpecs(findAgent(agentId), true)
   const exist = state.sessions.find((s) => s.agentId === agentId)
   if (exist) {
     await selectSession(exist.id)
@@ -557,7 +763,69 @@ export async function openAgentSession(agentId) {
 /** 有待填变量才弹窗；用户没填全时发送前有闸门兜底 */
 function maybePromptVars(agent, session) {
   if (!agent || !session) return
+  // 工作流：入参属于「每次运行」，发送前会再确认一遍，进会话时就不打扰了
+  const rt = resolveAgentRuntime(agent, modelState.list, bindOf(String(agent.id ?? '')))
+  if (rt.kind === 'dify' && rt.appType === 'workflow') return
   if (pendingVars(agent, session).length) openVarsDialog({ sessionId: session.id, agent, session })
+}
+
+/**
+ * 把 Dify 应用声明的输入变量同步到智能体对象上（agent.difyInputs），
+ * 供「提示词变量」弹窗渲染与发送前闸门使用。
+ * 工作流常把 idCard / query 声明为必填，不传就 400「xxx is required in input form」；
+ * 探测失败静默返回，不影响非 Dify 智能体与其它链路。
+ *
+ * @param {Object} agent 智能体
+ * @param {boolean} force true 时忽略内存缓存重新探测（Dify 应用改过入参后用）
+ */
+async function syncDifyInputSpecs(agent, force = false) {
+  if (!agent) return []
+  const rt = resolveAgentRuntime(agent, modelState.list, bindOf(String(agent.id ?? '')))
+  if (rt.kind !== 'dify') {
+    if (Array.isArray(agent.difyInputs) && agent.difyInputs.length) agent.difyInputs = []
+    return []
+  }
+  agent.difyInputs = await fetchAppInputForm(runtimeToCfg(rt), { force })
+  return agent.difyInputs
+}
+
+/**
+ * Dify 请求的 inputs：会话里在「提示词变量」弹窗填的值。
+ * 对话型应用（chat/agent/completion）的 query 就是本轮问题，允许用聊天文本自动补；
+ * 工作流则一律以弹窗填写为准 —— 它的入参是数据契约，拿聊天文本顶替会对不上要求。
+ */
+function buildDifyInputs(session, content, isWorkflow = false) {
+  const inputs = { ...(session?.agentVariables || {}) }
+  if (isWorkflow) return inputs
+  const specs = activeAgent.value?.difyInputs
+  if (!Array.isArray(specs) || !specs.length) return inputs
+  specs.forEach((s) => {
+    if (!s || !DIFY_CHAT_INPUTS.includes(s.name)) return
+    const cur = inputs[s.name]
+    if (cur === undefined || cur === null || cur === '') inputs[s.name] = content
+  })
+  return inputs
+}
+
+/**
+ * 工作流「结果整理」：把 Dify 返回的原始内容交给指定模型按规则重写成可读结论。
+ * 整理失败（没选模型、模型报错、被中止）时返回空串，调用方回落原始内容，绝不吞结果。
+ */
+async function summarizeDifyOutput({ post, raw, draft, signal }) {
+  if (!post || !post.enabled) return ''
+  const cfg = (modelState.list || []).find((m) => String(m.id) === String(post.modelId))
+  if (!cfg) return ''
+  const res = await callProvider({
+    cfg,
+    messages: [
+      { role: 'system', content: post.prompt },
+      { role: 'user', content: String(raw).slice(0, 12000) }
+    ],
+    stream: true,
+    signal,
+    onDelta: (_chunk, full) => { draft.content = full }
+  })
+  return res.ok ? String(res.content || '') : ''
 }
 
 /**
@@ -586,6 +854,13 @@ export async function saveAgentVars(sessionId, values = {}) {
   }
   await persistSessions()
   closeVarsDialog()
+  // 工作流：入参确认完，直接把刚才被按住的那条消息发出去，不用再点一次发送
+  if (pendingWorkflowSend) {
+    const next = pendingWorkflowSend
+    pendingWorkflowSend = null
+    confirmVarsForNextSend = true
+    sendMessage(next)
+  }
   return { ok: true }
 }
 
@@ -598,7 +873,11 @@ function buildContext() {
   const history = state.messages
     .filter((m) => (m.role === 'user' || m.role === 'assistant' || m.role === 'tool') && m.status !== 'streaming' && (m.content || m.images?.length))
     .slice(-CONTEXT_LIMIT)
-    .map((m) => ({ role: m.role, content: m.content, images: m.images }))
+    .map((m) => ({
+      role: m.role, content: m.content, images: m.images,
+      toolName: m.tool?.toolName || m.toolName,
+      tool_call_id: m.tool_call_id
+    }))
   const agent = activeAgent.value
   const raw = agent?.systemPrompt ? String(agent.systemPrompt) : ''
   if (!raw) return history
@@ -611,13 +890,35 @@ function buildContext() {
  * @param {{text:string, images?:Array, thinking?:boolean}} payload
  */
 export async function sendMessage({ text = '', images = [], thinking = state.settings.thinkingDefault } = {}) {
-  const content = String(text).trim()
+  let content = String(text).trim()
   if (state.sending) return { ok: false, error: '正在生成中，请先停止' }
   if (!content && !images.length) return { ok: false, error: '消息为空' }
 
   state.error = ''
   const sessionId = state.activeId || (await createSession({})).id
   if (!state.activeId) await selectSession(sessionId)
+
+  // 智能体实际走的运行时：本地 Dify 绑定 → 中枢 config 内联 Dify → 引用「设置大模型」的
+  // Dify 条目 → 回落 openai。中枢业务智能体的绑定只存在本地覆盖表，不回写中枢。
+  // 命中 Dify 时完全绕开「设置模型」，用引用条目/内联下发的地址与密钥。
+  // 提前到变量闸门之前：工作流要按运行时决定是否「每次运行都确认一遍入参」
+  const cfg = currentModel.value
+  const agentRuntime = resolveAgentRuntime(
+    activeAgent.value,
+    modelState.list,
+    bindOf(String(activeAgent.value?.id ?? ''))
+  )
+  const difyAgent = agentRuntime.kind === 'dify' ? agentRuntime : null
+  const difyWorkflow = !!difyAgent && difyAgent.appType === 'workflow'
+  // Dify：system/变量/上下文都在服务端维护，前端只送本轮输入（工具结果需拼进 content）
+  const useDify = !!difyAgent || (!!cfg && isDifyProvider(cfg.provider))
+  const modelTag = difyAgent
+    ? `Dify · ${difyWorkflow ? '工作流' : '智能体'}`
+    : cfg ? `${cfg.name} · ${cfg.model}` : state.settings.model
+
+  // 进入发送前先同步 Dify 应用的输入变量清单（读缓存，命中时不发请求），
+  // 否则工作流的必填变量（idCard 等）闸门看不到，会一路打到 Dify 才 400
+  await syncDifyInputSpecs(activeAgent.value)
 
   // 变量闸门：智能体提示词里的 {{变量}} 没填全就不发起请求，
   // 否则大模型会收到带原始占位符的提示词，报告格式直接跑偏。
@@ -630,6 +931,16 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
     // needsVars：让视图侧把输入框草稿还给用户，别让人白打一遍字
     return { ok: false, error: tip, needsVars: true }
   }
+
+  // 工作流的入参是「每次运行」的输入，不是会话常量：填过一次不代表下次还用同样的值。
+  // 因此每次发送前弹一次（预填上次的值），确认后由 saveAgentVars 接着把这条发出去。
+  if (difyWorkflow && !confirmVarsForNextSend) {
+    pendingWorkflowSend = { text, images, thinking }
+    openVarsDialog({ sessionId, agent: activeAgent.value, session: gateSession })
+    state.error = ''
+    return { ok: false, error: '', needsVars: true, quiet: true }
+  }
+  confirmVarsForNextSend = false
 
   const userMsg = createMessageRecord({
     sessionId, role: 'user', content, images, status: 'done'
@@ -644,13 +955,6 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
     }
   }
 
-  // 已选用自定义模型 → 记录真实模型名，否则沿用设置里的内置标识
-  const cfg = currentModel.value
-  // 中枢 config 指定了 Dify 应用的智能体：完全绕开「设置模型」，用下发的地址与密钥
-  const difyAgent = activeAgent.value?.runtime?.kind === 'dify' ? activeAgent.value.runtime : null
-  const modelTag = difyAgent
-    ? `Dify · ${difyAgent.appType === 'workflow' ? '工作流' : '智能体'}`
-    : cfg ? `${cfg.name} · ${cfg.model}` : state.settings.model
   const draftSeed = createMessageRecord({
     sessionId, role: 'assistant', content: '', reasoning: '', status: 'streaming',
     model: modelTag
@@ -667,9 +971,74 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
   abortCtrl = new AbortController()
   const signal = abortCtrl.signal
   const startedAt = Date.now()
+
+  // 用户通过 / 显式选定的 MCP 工具：先强制调用，把结果交给模型。
+  // 非 Dify 路径推一条 role='tool' 气泡（buildContext 会带入上下文）；
+  // Dify 不接收前端上下文，因此把结果直接拼进本轮 content。
+  const forced = selectedMcpTool.value
+  let skipModel = false
+  if (forced) {
+    const toolName = forced.tool?.name || '工具'
+    draft.content = `🔧 正在解析「${toolName}」所需参数…`
+    try {
+      const schema = forced.tool?.inputSchema
+      // 顺序（用户要求）：先让大模型按 schema 解析出准确参数 → 再调 MCP 取数 → 最后送模型推理总结。
+      // 无可用模型或解析失败时，回落启发式映射，保证不阻塞。
+      let args = null
+      if (!useDify) {
+        const bound = await llmBindToolArgs({ cfg, inputSchema: schema, text: content, signal })
+        if (bound) args = bound
+      }
+      if (!args) args = textToToolArgs(schema, content)
+      applyMcpAccessToken(args)
+      draft.content = `🔧 正在调用工具「${toolName}」…`
+      let res = await callTool(forced.server, toolName, args, {
+        signal, inject: forced.server?.injectDefaults || {}
+      })
+      // 参数校验类错误 → 让模型重绑一次再试（自愈，新增工具无需逐工具适配）
+      if (!res.ok && isArgValidationError(res.error) && !useDify) {
+        const bound = await llmBindToolArgs({ cfg, inputSchema: schema, text: content, signal })
+        if (bound) {
+          args = bound
+          applyMcpAccessToken(args)
+          res = await callTool(forced.server, toolName, args, { signal, inject: forced.server?.injectDefaults || {} })
+        }
+      }
+      if (signal.aborted) throw new Error('已中止')
+      if (!res.ok) {
+        draft.status = 'error'
+        draft.error = `工具「${toolName}」调用失败：${res.error || '未知错误'}`
+        state.error = draft.error
+        skipModel = true
+      } else {
+        const toolText = String(res.text || '').slice(0, MCP_RESULT_LIMIT) || '（工具无文本输出）'
+        if (useDify) {
+          content = `${content}\n\n[工具 ${toolName} 返回]\n${toolText}`
+        } else {
+          const toolMsg = createMessageRecord({
+            sessionId, role: 'tool', content: toolText, status: 'done',
+            model: `MCP · ${forced.serverName || ''}`,
+            tool: { serverName: forced.serverName, toolName, args, elapsed: res.elapsed || 0 }
+          })
+          // 工具结果气泡必须排在助手回答之前：插到 draft 前面，而不是追加到末尾
+          const di = bucket.indexOf(draft)
+          if (di >= 0) bucket.splice(di, 0, toolMsg)
+          else bucket.push(toolMsg)
+        }
+      }
+    } catch (e) {
+      if (!signal.aborted) {
+        draft.status = 'error'
+        draft.error = `工具「${toolName}」调用异常：${e?.message || e}`
+        state.error = draft.error
+      }
+      skipModel = true
+    }
+    draft.content = '' // 清空占位文案，准备承接模型输出（失败时仅展示 error）
+  }
+
   // Dify 应用的 system 提示词、变量与上下文都在 Dify 侧配置/维护（靠 conversation_id 续聊），
   // 前端再拼一份 messages 既无效也会与 Dify 侧重复，因此只送本轮用户输入。
-  const useDify = !!difyAgent || (!!cfg && isDifyProvider(cfg.provider))
   const context = useDify
     ? [{ role: 'user', content, images }]
     : buildContext()
@@ -681,14 +1050,19 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
   const onDelta = (_chunk, full) => { draft.content = carried + full }
 
   try {
-    if (difyAgent) {
+    if (skipModel) {
+      // 强制工具调用已失败：草稿已标红，不再请求模型
+    } else if (difyAgent) {
       // 中枢指定的 Dify 智能体 / 工作流：提示词、模型与上下文均在 Dify 应用侧维护，
       // 失败时直接呈现错误气泡，绝不回落演示数据（否则现场会把演示内容当成真实结论）。
       const res = await callDifyAgent({
         runtime: difyAgent,
         query: content || '请分析以下图片',
-        inputs: { ...(session?.agentVariables || {}) },
-        conversationId: session?.difyConversationId || '',
+        inputs: buildDifyInputs(session, content, difyWorkflow),
+        // 工作流协议没有 conversation_id，传了也不会生效，明确不给
+        conversationId: difyWorkflow ? '' : (session?.difyConversationId || ''),
+        // user 位带上「智能体 + 登录账号」，让同一 Dify 应用在不同智能体/用户下隔离会话
+        user: difyUserForAgent(activeAgent.value),
         signal, onDelta, onReasoning
       })
       // 多轮依赖 conversation_id，首轮返回后写回会话头，后续追问自动续接
@@ -697,11 +1071,29 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
       }
       if (res.aborted) draft.status = 'aborted'
       else if (!res.ok) {
+        // 入参清单是懒探测的，Dify 应用改过变量后可能已过期。
+        // 命中「xxx is required in input form」就强制重探一次，并把弹窗重新打开让人补齐。
+        if (/is required in input form/i.test(String(res.error || ''))) {
+          await syncDifyInputSpecs(activeAgent.value, true)
+          openVarsDialog({ sessionId, agent: activeAgent.value, session })
+        }
         draft.status = 'error'
         draft.error = res.error || 'Dify 智能体调用失败'
         state.error = draft.error
-      } else if (res.images?.length) {
-        draft.images = res.images
+      } else {
+        // 工作流 / completion 型没有流式增量，结果只在 res.content 里（工作流取 outputs 首个可读字段），
+        // 不在这里回填的话正文一直是空的，最后会显示成「生成失败」
+        if (!draft.content && res.content) draft.content = res.content
+        if (!draft.reasoning && res.reasoning) draft.reasoning = res.reasoning
+        if (res.images?.length) draft.images = res.images
+        // 结果整理：工作流常返回原始 JSON，交给指定模型按规则重写后再显示
+        const post = postProcessOf(activeAgent.value?.id)
+        if (post && post.enabled && res.content) {
+          const rawText = String(res.content)
+          draft.content = '正在按规则整理结果…'
+          const summary = await summarizeDifyOutput({ post, raw: rawText, draft, signal })
+          draft.content = summary || rawText
+        }
       }
     } else if (cfg && !cfg.apiKey) {
       // 缺密钥直接短路，避免无意义的跨域请求
@@ -808,7 +1200,15 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
     state.error = draft.error
     console.warn('[useChatStore] 生成失败:', e)
   } finally {
-    if (draft.status === 'streaming') draft.status = draft.content ? 'done' : 'error'
+    clearSelectedMcpTool() // 消费完成，无论成败都清空本次选中
+    if (draft.status === 'streaming') {
+      if (draft.content) draft.status = 'done'
+      else {
+        // 不带原因的空失败最难排查，至少给出下一步动作
+        draft.status = 'error'
+        draft.error = draft.error || '未收到任何回复内容：Dify 应用可能执行失败或输出为空，可点「重试」或在 Dify 侧查看运行日志'
+      }
+    }
     draft.durationMs = Date.now() - startedAt
     draft.createdAt = draft.createdAt || startedAt
     state.sending = false
@@ -912,6 +1312,9 @@ export function useChatStore() {
     stopStreaming,
     regenerateLast,
     addToolMessage,
+    selectedMcpTool,
+    setSelectedMcpTool,
+    clearSelectedMcpTool,
     openAgentSession
   }
 }

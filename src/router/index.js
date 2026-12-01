@@ -35,6 +35,7 @@ const routes = [
     component: () => import('@/views/AgentView.vue'),
     meta: { title: '智能体' }
   },
+  /* 技能管理模块已屏蔽（需要恢复时取消注释）
   {
     // 技能管理：从中枢拉取技能列表，只读展示
     path: '/skill',
@@ -42,6 +43,7 @@ const routes = [
     component: () => import('@/views/SkillView.vue'),
     meta: { title: '技能管理' }
   },
+  */
   {
     // MCP 服务：配置增删改查 + 工具清单 / 注册文件拉取
     path: '/mcp',

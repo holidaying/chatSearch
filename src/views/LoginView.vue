@@ -130,6 +130,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { mockApi } from '@/data/mockData'
+import { hubLogin } from '@/api/hub'
 import ParticleBackground from '@/components/login/ParticleBackground.vue'
 import DecorationLayer from '@/components/login/DecorationLayer.vue'
 import LoginBrand from '@/components/login/LoginBrand.vue'
@@ -157,11 +158,18 @@ const handleLogin = async () => {
 
   try {
     await mockApi.login(formData.value.username, formData.value.password)
+
+    // 同步登录中枢换取 Admin-Token（业务智能体 / 技能管理依赖）。本页面账号是 mock 的、
+    // 与中枢不互通，因此用 api/hub.js 里的中枢默认账号，不传本页账号密码。
+    // 失败不阻塞进入系统，原因记入 sessionStorage，由对应页面在取数失败时一并提示。
+    try {
+      await hubLogin()
+    } catch (e) { /* hubLogin 内部不抛异常，这里只兜底 */ }
+
     localStorage.setItem('isLoggedIn', 'true')
     localStorage.setItem('username', formData.value.username)
     router.push('/query')
-  } catch (error) {
-    errorMsg.value = error.message || '登录失败，请检查账号密码'
+  } catch (error) {    errorMsg.value = error.message || '登录失败，请检查账号密码'
   } finally {
     loading.value = false
   }

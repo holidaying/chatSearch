@@ -18,6 +18,7 @@
  * ──────────────────────────────────────────────────────────
  */
 import { reactive } from 'vue'
+import { isDifyProvider, runtimeFromModel } from '@/utils/modelStore'
 
 export const DEFAULT_AGENT_API_URL = '/api/v1/agents'
 
@@ -59,7 +60,7 @@ const arr = (v) => (Array.isArray(v) ? v.map(String) : [])
 
 /** 缺省运行时：沿用本系统现有的大模型配置链路 */
 const OPENAI_RUNTIME = { kind: 'openai' }
-const APP_TYPES = ['chat', 'agent', 'completion', 'workflow']
+export const APP_TYPES = ['chat', 'agent', 'completion', 'workflow']
 const RESPONSE_MODES = ['streaming', 'blocking', 'async']
 
 /** declare 支持 ["a","b"] 与 [{name,label,required,type}] 两种写法 */
@@ -123,11 +124,73 @@ export function parseRuntime(raw) {
   }
 }
 
+/** 从 config（JSON 串或对象）里取一个标量字段，解析失败静默返回空串 */
+function configField(raw, key) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return str(raw[key])
+  if (typeof raw !== 'string' || !raw.trim()) return ''
+  try {
+    const obj = JSON.parse(raw)
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? str(obj[key]) : ''
+  } catch (e) {
+    return ''
+  }
+}
+
+/**
+ * 解析智能体实际使用的运行时（中枢数据与本地绑定合并）。
+ *
+ * 本地绑定优先，因为中枢业务智能体在本系统是只读的，且中枢 AgentDialog 保存时会把
+ * agent_info.config 整个覆盖掉，写在 config 里的 dify 键留不住：
+ *
+ * 1) 本地绑定 mode='model'  → 引用「设置大模型」里那条 Dify 配置（appKey 单一真源）；
+ * 2) 本地绑定 mode='inline' → 这条智能体独享的地址 + appKey；
+ * 3) 无本地绑定时才看中枢 config 内联下发的 dify runtime → 原样返回，与改造前行为一致；
+ * 4) 智能体只记录了 difyModelId（本地自建智能体的存法）→ 取引用的 Dify 配置拼出 runtime；
+ * 5) 以上都不满足 → { kind:'openai' }，沿用现有大模型配置链路。
+ *
+ * 任一本地绑定层缺关键字段（引用的条目被删、地址或密钥没填）都静默往下回落，
+ * 保证「绑了一半」也不会让智能体点不进会话。
+ *
+ * @param {Object} agent 已规范化的智能体对象
+ * @param {Array} models 模型配置列表（由调用方传入，本文件不读存储，保持依赖方向干净）
+ * @param {Object|null} bind 该智能体的本地 Dify 绑定，来自 utils/hubBindStore（本文件不 import 它以免循环依赖）
+ * @returns {{kind:'dify'|'openai', [k:string]: any}}
+ */
+export function resolveAgentRuntime(agent, models = [], bind = null) {
+  // 中枢给每条业务智能体发的 agentToken：Dify 应用把 agent_access_token 声明为必填输入，
+  // 值就是它（MCP 技能链路也用它认身份），因此在 dify 运行时上带出去，由 dify.js 填进 inputs
+  const agentToken = str(agent && agent.agentToken).trim()
+  const withToken = (rt) => (rt && rt.kind === 'dify' ? { ...rt, agentToken } : rt)
+  if (bind && typeof bind === 'object' && !Array.isArray(bind)) {
+    if (bind.mode === 'model') {
+      const hit = (Array.isArray(models) ? models : [])
+        .find((m) => m && str(m.id) === str(bind.difyModelId).trim())
+      if (hit && isDifyProvider(hit.provider)) return withToken(runtimeFromModel(hit))
+    } else if (bind.mode === 'inline') {
+      const rt = runtimeFromModel({
+        baseUrl: str(bind.apiBaseUrl),
+        apiKey: str(bind.apiKey),
+        appType: str(bind.appType)
+      })
+      if (rt.apiBaseUrl && rt.apiKey) return withToken(rt)
+    }
+  }
+  const inline = agent && agent.runtime
+  if (inline && inline.kind === 'dify' && inline.apiBaseUrl && inline.apiKey) return withToken(inline)
+  const modelId = str(agent && agent.difyModelId).trim()
+  if (modelId) {
+    const hit = (Array.isArray(models) ? models : []).find((m) => m && str(m.id) === modelId)
+    if (hit && isDifyProvider(hit.provider)) return withToken(runtimeFromModel(hit))
+  }
+  return { ...OPENAI_RUNTIME }
+}
+
 export function normalizeAgent(raw, opts = {}) {
   if (!raw || typeof raw !== 'object') return null
   const id = str(raw.id || raw.agent_id || raw.agentId)
   if (!id) return null
   const caps = raw.capabilities || raw.capability || {}
+  const configRaw = raw.config ?? raw.agentConfig ?? raw.agent_config
   // 中枢用 tagNames 承载标签组，一并并入 tags 供分类映射命中
   const tags = [...new Set([...arr(raw.tags || raw.labels), ...arr(raw.tagNames)])]
   const enabled = raw.enabled === undefined || raw.enabled === null
@@ -138,7 +201,8 @@ export function normalizeAgent(raw, opts = {}) {
     // 中枢下发的是 label，本系统约定用 name
     name: str(raw.name || raw.title || raw.label, '未命名智能体'),
     description: str(raw.description || raw.desc || raw.intro),
-    icon: str(raw.icon),
+    // 中枢下发的智能体通常不带 icon，不能留空：留空时卡片和 / 面板只剩一个空方块，这里兜底为「通用业务」
+    icon: resolveIcon(raw.icon),
     // 中枢没有 category 字段，用标签组（tagNames / tags）首个分类兜底，再兜底到调用方给的默认分类
     category: str(raw.category || raw.group || raw.type) || arr(raw.tagNames)[0] || tags[0] || opts.category || '通用',
     tags,
@@ -153,7 +217,15 @@ export function normalizeAgent(raw, opts = {}) {
     /** 'builtin' = 本系统通用智能体；'hub' = 中枢管理系统「智能体管理」下发 */
     source: raw.source === 'hub' ? 'hub' : 'builtin',
     /** 运行时路由：来自中枢 agent_info.config，缺省 { kind:'openai' } 走现有大模型配置 */
-    runtime: parseRuntime(raw.config ?? raw.agentConfig ?? raw.agent_config),
+    runtime: parseRuntime(configRaw),
+    /**
+     * 引用的「设置大模型」Dify 条目 ID（appKey 单一真源在模型配置里）。
+     * 本地自建智能体存在顶层字段，中枢/旧数据可能写在 config JSON 里，两种都接受。
+     */
+    difyModelId: str(raw.difyModelId || raw.dify_model_id
+      || configField(configRaw, 'difyModelId') || configField(configRaw, 'modelId')).trim(),
+    /** 中枢侧的智能体标识，用作 Dify user 位（会话隔离/审计），缺失时调用方回落 id */
+    agentToken: str(raw.agentToken || raw.agent_token).trim(),
     order: Number.isFinite(Number(raw.order)) ? Number(raw.order) : 100
   }
 }
@@ -370,7 +442,7 @@ export function groupOf(agent) {
 }
 
 export const GROUP_META = {
-  builtin: { key: 'builtin', label: '通用智能体', tip: '本系统维护 · 可新增 / 编辑 / 删除 · 报告 / 写作 / 质检' },
+  builtin: { key: 'builtin', label: '通用智能体', tip: '' },
   hub: { key: 'hub', label: '业务智能体', tip: '中枢平台「智能体管理」下发' }
 }
 

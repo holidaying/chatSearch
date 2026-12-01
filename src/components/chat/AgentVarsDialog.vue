@@ -55,6 +55,10 @@
 
             <p v-if="!specs.length" class="av-empty">该智能体没有需要填写的变量，直接开始对话即可。</p>
 
+            <p v-if="varsState.auto && varsState.auto.length" class="av-note">
+              自动带入（无需填写）：<span v-for="a in varsState.auto" :key="a.name" class="av-note-i" v-text="a.label" />
+            </p>
+
             <p v-if="error" class="av-err">{{ error }}</p>
           </form>
 
@@ -76,7 +80,7 @@ import { useChatStore } from '@/composables/useChatStore'
 import { useAgentVars } from '@/composables/useAgentVars'
 import { validateVars, toVarSpec } from '@/utils/promptVars'
 
-const { saveAgentVars } = useChatStore()
+const { saveAgentVars, cancelPendingWorkflowSend } = useChatStore()
 const { varsState, closeVarsDialog } = useAgentVars()
 
 const error = ref('')
@@ -104,6 +108,8 @@ async function submit() {
 
 function dismiss() {
   error.value = ''
+  // 「稍后填写」＝这次不发了：清掉被闸门按住的那条消息，避免之后保存时又补发一条旧草稿
+  cancelPendingWorkflowSend()
   closeVarsDialog()
 }
 </script>
@@ -149,6 +155,12 @@ function dismiss() {
 .av-textarea { resize: vertical; min-height: 66px; line-height: 1.6; padding: 8px 11px; font-family: inherit; }
 select.av-i { appearance: none; cursor: pointer; }
 .av-empty { margin: 0; font-size: 12.5px; color: var(--text-muted); }
+.av-note {
+  margin: 0; padding: 7px 10px; border-radius: 8px; font-size: 12px; line-height: 1.6;
+  color: var(--text-muted); background: rgba(0, 212, 255, 0.06);
+  border: 1px solid rgba(0, 212, 255, 0.18);
+}
+.av-note-i { display: inline-block; margin-right: 8px; color: var(--primary); font-family: 'JetBrains Mono', monospace; }
 .av-err {
   margin: 0; padding: 8px 12px; border-radius: 8px; font-size: 12.3px;
   background: rgba(255, 107, 53, 0.1); border: 1px solid rgba(255, 107, 53, 0.3); color: var(--accent);

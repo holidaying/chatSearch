@@ -23,6 +23,17 @@
     </div>
 
     <div class="box" :class="{ focused }">
+      <!-- 已选定待强制调用的 MCP 工具（通过 / 选中，可点 × 取消） -->
+      <div v-if="selectedMcpTool" class="tool-chip">
+        <svg class="tc-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.3 2.3-2.7-.6-.6-2.7z"/></svg>
+        <span class="tc-label">将调用工具</span>
+        <span class="tc-name">{{ selectedMcpTool.tool?.name }}</span>
+        <span class="tc-srv">{{ selectedMcpTool.serverName }}</span>
+        <button class="tc-x" type="button" title="取消调用该工具" @click="clearSelectedMcpTool">
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+        </button>
+      </div>
+
       <textarea
         ref="ta"
         v-model="text"
@@ -120,8 +131,18 @@
       <!-- 智能体候选：点击「智能体」按钮或输入 / 时弹出，两种入口共用同一份列表 -->
       <div v-if="pickerOpen" ref="pickerRef" class="picker" @mousedown.prevent>
         <div class="pk-head">
-          <span class="pk-title">选择智能体</span>
+          <span class="pk-title">选择智能体{{ slashMode ? ' / MCP 工具' : '' }}</span>
           <span v-if="slashMode && slashQuery" class="pk-kw">/{{ slashQuery }}</span>
+          <span v-if="slashMode" class="pk-tabs">
+            <button
+              v-for="s in SCOPE_TABS"
+              :key="s.key"
+              type="button"
+              class="pk-tab"
+              :class="{ on: scope === s.key }"
+              @click="setScope(s.key)"
+            >{{ s.label }}</button>
+          </span>
           <span class="pk-hint">↑ ↓ 移动 · Enter 选用 · Esc 关闭</span>
         </div>
         <ul v-if="pickerList.length" class="pk-list">
@@ -133,22 +154,26 @@
             </li>
             <li v-else
                 class="pk-item"
-                :class="{ hover: row.index === cursor, current: row.agent.id === agentId }"
+                :class="{ hover: row.index === cursor, current: row.cand.kind === 'agent' && row.cand.raw.id === agentId }"
                 @mouseenter="cursor = row.index"
-                @click="pickAgent(row.agent)">
-              <span class="pk-ico" v-html="row.agent.icon"></span>
+                @click="row.cand.kind === 'tool' ? pickTool(row.cand.raw) : pickAgent(row.cand.raw)">
+              <span class="pk-ico">
+                <svg v-if="row.cand.kind === 'tool'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.3 2.3-2.7-.6-.6-2.7z"/></svg>
+                <!-- v-html 必须挂在真实元素上：挂在 <template> 上 Vue 不生成宿主节点，图标会整块不渲染 -->
+                <span v-else class="pk-ico-svg" v-html="row.cand.raw.icon"></span>
+              </span>
               <span class="pk-body">
                 <span class="pk-name">
-                  {{ row.agent.name }}
-                  <em v-if="row.agent.id === agentId" class="pk-badge">当前</em>
+                  {{ row.cand.label }}
+                  <em v-if="row.cand.kind === 'agent' && row.cand.raw.id === agentId" class="pk-badge">当前</em>
                 </span>
-                <span class="pk-desc">{{ row.agent.description }}</span>
+                <span class="pk-desc">{{ row.cand.sub }}</span>
               </span>
-              <span class="pk-cat">{{ row.agent.category }}</span>
+              <span class="pk-cat">{{ row.cand.right }}</span>
             </li>
           </template>
         </ul>
-        <p v-else class="pk-empty">{{ agents.length ? '没有匹配的智能体' : '智能体列表加载中…' }}</p>
+        <p v-else class="pk-empty">{{ emptyTip }}</p>
         <p v-if="agentsError" class="pk-err">{{ agentsError }}</p>
       </div>
     </div>
@@ -162,6 +187,11 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { PLACEHOLDER_IMG } from '@/utils/excel'
 import { GROUP_META, groupOf } from '@/api/agent'
+import { useChatStore } from '@/composables/useChatStore'
+import { useMcpStore } from '@/composables/useMcpStore'
+
+const { selectedMcpTool, setSelectedMcpTool, clearSelectedMcpTool } = useChatStore()
+const { ensureServers: ensureMcpServers, refreshTools, enabledServers } = useMcpStore()
 
 const props = defineProps({
   sending: { type: Boolean, default: false },
@@ -215,6 +245,22 @@ const pickerOpen = ref(false)
 /** true = 由输入框中的 / 唤起，选中后需要把 /关键词 从文本里删掉 */
 const slashMode = ref(false)
 const slashQuery = ref('')
+/**
+ * / 面板的显示范围。中枢业务智能体接入后候选共 17 行，短视口下 MCP 工具整组会被顶到
+ * 折叠线以下，看起来就像「工具调不出来」；给一组范围切换，点「MCP 工具」即一屏可见。
+ */
+const SCOPE_TABS = [
+  { key: 'all', label: '全部' },
+  { key: 'agent', label: '智能体' },
+  { key: 'mcp', label: 'MCP 工具' }
+]
+const scope = ref('all')
+function setScope(k) {
+  scope.value = k
+  cursor.value = 0
+  if (k === 'mcp') ensureMcpToolsLoaded()
+  nextTick(() => pickerRef.value?.querySelector('.pk-list')?.scrollTo({ top: 0 }))
+}
 const cursor = ref(0)
 
 const currentAgent = computed(() => props.agents.find((a) => a.id === props.agentId) || null)
@@ -223,34 +269,82 @@ const agentTip = computed(() =>
     ? `当前智能体：${currentAgent.value.name}，回复会带入其角色设定；点击可更换`
     : '选择智能体，或在输入框键入 / 快速选择'
 )
+/**
+ * 扁平化后的 MCP 工具候选。
+ * 注意：这里取「所有已启用服务」的工具，不受 allowInChat 限制——
+ * allowInChat 只控制模型是否能自主 function-calling，用户通过 / 显式选定不应被它拦住。
+ */
+const mcpTools = computed(() => {
+  const out = []
+  for (const s of (enabledServers.value || [])) {
+    for (const tool of (s.tools || [])) {
+      out.push({ serverId: s.id, serverName: s.name, tool, server: s })
+    }
+  }
+  return out
+})
+
+/** 工具清单尚未拉取时，在面板打开后懒加载（不阻塞输入） */
+async function ensureMcpToolsLoaded() {
+  try {
+    await ensureMcpServers()
+    const servers = enabledServers.value || []
+    await Promise.all(servers
+      .filter((s) => !Array.isArray(s.tools) || !s.tools.length)
+      .map((s) => refreshTools(s.id).catch(() => {})))
+  } catch (e) { /* 失败不影响输入，用户可去 MCP 页排查 */ }
+}
+
+/** 统一候选：智能体 +（仅 / 模式下）MCP 工具 */
+const candidateGroups = computed(() => {
+  const agents = (props.agents || []).map((a) => ({
+    kind: 'agent', id: `agent:${a.id}`, label: a.name,
+    sub: a.description || '', right: a.category || '',
+    group: groupOf(a), raw: a
+  }))
+  const tools = slashMode.value ? (mcpTools.value || []).map((t) => ({
+    kind: 'tool', id: `tool:${t.serverId}:${t.tool.name}`,
+    label: t.tool.name, sub: t.tool.description || t.serverName || '',
+    right: t.serverName || '', group: 'mcp', raw: t
+  })) : []
+  return [...agents, ...tools]
+})
+
 const pickerList = computed(() => {
+  const all = candidateGroups.value.filter((c) =>
+    scope.value === 'all' ? true : scope.value === 'mcp' ? c.group === 'mcp' : c.group !== 'mcp')
   const q = slashQuery.value.trim().toLowerCase()
-  if (!q) return props.agents
-  return props.agents.filter((a) =>
-    `${a.name} ${a.description || ''} ${a.category || ''} ${(a.tags || []).join(' ')}`.toLowerCase().includes(q)
-  )
+  if (!q) return all
+  return all.filter((c) => `${c.label} ${c.sub} ${c.right}`.toLowerCase().includes(q))
+})
+
+const emptyTip = computed(() => {
+  if (!slashMode.value) return props.agents.length ? '没有匹配的智能体' : '智能体列表加载中…'
+  if (scope.value === 'mcp') return '没有匹配的 MCP 工具，可到「MCP 服务」页检查服务是否已启用并拉取工具清单'
+  return '没有匹配的智能体或工具'
 })
 
 watch(pickerList, (l) => {
   if (cursor.value > l.length - 1) cursor.value = Math.max(0, l.length - 1)
 })
 
-/** 面板渲染行：在扁平候选里插入分组标题，保证 cursor 仍按 pickerList 下标导航 */
-const srcOf = groupOf
+/** 面板渲染行：在扁平候选里插入分组标题，cursor 仍按 pickerList 下标导航 */
 const pickerRows = computed(() => {
   const rows = []
   const list = pickerList.value
-  let last = ''
-  list.forEach((a, i) => {
-    const src = srcOf(a)
-    if (src !== last) {
+  const seen = new Set()
+  list.forEach((c, i) => {
+    if (!seen.has(c.group)) {
+      seen.add(c.group)
+      const meta = c.group === 'mcp'
+        ? { label: 'MCP 工具', tip: '选中后，输入文本将作为参数调用该工具' }
+        : (GROUP_META[c.group] || { label: c.group, tip: '' })
       rows.push({
-        type: 'group', key: `g-${src}`, label: GROUP_META[src].label, tip: GROUP_META[src].tip,
-        count: list.filter((x) => srcOf(x) === src).length
+        type: 'group', key: `g-${c.group}`, label: meta.label, tip: meta.tip,
+        count: list.filter((x) => x.group === c.group).length
       })
-      last = src
     }
-    rows.push({ type: 'agent', key: a.id, agent: a, index: i })
+    rows.push({ type: 'item', key: c.id, index: i, cand: c })
   })
   return rows
 })
@@ -259,20 +353,22 @@ function closePicker() {
   pickerOpen.value = false
   slashMode.value = false
   slashQuery.value = ''
+  scope.value = 'all'
 }
 
 function togglePicker() {
   if (pickerOpen.value) { closePicker(); return }
   slashMode.value = false
   slashQuery.value = ''
+  scope.value = 'all'
   cursor.value = 0
   pickerOpen.value = true
 }
 
 const canSend = computed(() => !props.disabled && (!!text.value.trim() || files.value.length > 0))
 const placeholder = computed(() =>
-  props.agentName ? `向「${props.agentName}」提问…（Enter 发送，Shift+Enter 换行，输入 / 切换智能体）`
-    : '输入消息，Enter 发送，Shift+Enter 换行，输入 / 选择智能体'
+  props.agentName ? `向「${props.agentName}」提问…（Enter 发送，Shift+Enter 换行，输入 / 选择智能体或工具）`
+    : '输入消息，Enter 发送，Shift+Enter 换行，输入 / 选择智能体或 MCP 工具'
 )
 
 watch(() => props.defaultThinking, (v) => { thinking.value = v })
@@ -355,6 +451,33 @@ function pickAgent(a) {
   emit('agent-change', a.id)
 }
 
+/** 选中 MCP 工具：删掉 /关键词，把工具挂到 store，发送时由 useChatStore 强制调用 */
+function pickTool(entry) {
+  if (!entry) return
+  const tok = slashMode.value ? slashToken() : null
+  if (tok) text.value = text.value.slice(0, tok.start) + text.value.slice(tok.end)
+  setSelectedMcpTool(entry)
+  closePicker()
+  nextTick(() => {
+    const el = ta.value
+    if (el) {
+      el.focus()
+      const pos = tok ? tok.start : text.value.length
+      el.setSelectionRange(pos, pos)
+    }
+    resize()
+  })
+  flash(`已选工具「${entry.tool?.name}」，发送时将先调用该工具`)
+}
+
+/** 键盘 Enter/Tab 选用当前候选项：按 kind 分发到智能体或工具 */
+function pickCurrent() {
+  const c = pickerList.value[cursor.value]
+  if (!c) return
+  if (c.kind === 'tool') pickTool(c.raw)
+  else pickAgent(c.raw)
+}
+
 function onDocMouseDown(e) {
   const t = e.target
   if (pickerRef.value?.contains(t) || agentBtnRef.value?.contains(t)) return
@@ -375,6 +498,8 @@ watch(pickerOpen, (open) => {
   if (open) {
     document.addEventListener('mousedown', onDocMouseDown)
     document.addEventListener('keydown', onDocKeydown)
+    // / 唤起时懒加载 MCP 工具清单（仅尚未拉取过的服务）
+    if (slashMode.value) ensureMcpToolsLoaded()
   } else {
     document.removeEventListener('mousedown', onDocMouseDown)
     document.removeEventListener('keydown', onDocKeydown)
@@ -461,7 +586,7 @@ function onKeydown(e) {
     if (e.key === 'ArrowUp') { e.preventDefault(); moveCursor(-1); return }
     if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
       e.preventDefault()
-      pickAgent(pickerList.value[cursor.value])
+      pickCurrent()
       return
     }
     if (e.key === 'Escape') { e.preventDefault(); closePicker(); return }
@@ -549,6 +674,10 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 .picker {
   position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 30;
   overflow: hidden; border-radius: 12px;
+  /* 弹层向上锚定，短视口下若只限制列表高度，标题行会被顶到导航栏后面点不到；
+     这里整体按可视空间封顶，列表内部再滚动，保证「选择智能体 / MCP 工具」这一行始终可见 */
+  display: flex; flex-direction: column;
+  max-height: min(560px, max(190px, calc(100vh - 280px)));
   background: rgba(8, 13, 28, 0.97);
   border: 1px solid rgba(0, 212, 255, 0.3);
   box-shadow: 0 -12px 34px rgba(0, 0, 0, 0.55);
@@ -556,7 +685,8 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 }
 @keyframes pkIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .pk-head {
-  display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  flex: none;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px;
   border-bottom: 1px solid rgba(0, 212, 255, 0.14);
   font-size: 11.5px; color: var(--text-muted);
 }
@@ -566,7 +696,24 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
   color: var(--primary); background: rgba(0, 212, 255, 0.1);
 }
 .pk-hint { margin-left: auto; white-space: nowrap; }
-.pk-list { max-height: 252px; margin: 0; padding: 6px; overflow-y: auto; list-style: none; }
+.pk-tabs { display: inline-flex; gap: 4px; }
+.pk-tab {
+  height: 20px; padding: 0 8px; border-radius: 999px; cursor: pointer;
+  font-size: 11px; color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(0, 212, 255, 0.18);
+}
+.pk-tab:hover { color: var(--text-primary); border-color: rgba(0, 212, 255, 0.4); }
+.pk-tab.on {
+  color: #041018; background: var(--primary); border-color: var(--primary); font-weight: 600;
+}
+/* 中枢业务智能体接入后候选共 17 行，MCP 工具整组排在最后，固定高度会把它顶到折叠线以下，
+   看起来就像「工具调不出来」；改为随弹层剩余空间伸缩 + 可见滚动条，并配合头部「全部 / 智能体 /
+   MCP 工具」范围切换，短视口下也能一屏直达工具 */
+.pk-list { flex: 1 1 auto; min-height: 0; margin: 0; padding: 6px; overflow-y: auto; list-style: none; }
+.pk-list::-webkit-scrollbar { width: 8px; }
+.pk-list::-webkit-scrollbar-thumb { background: rgba(0, 212, 255, 0.28); border-radius: 4px; }
+.pk-list::-webkit-scrollbar-thumb:hover { background: rgba(0, 212, 255, 0.45); }
+.pk-list::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.04); }
 .pk-group {
   position: sticky; top: 0; z-index: 1;
   display: flex; align-items: center; gap: 6px; padding: 8px 8px 4px;
@@ -581,12 +728,13 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 }
 .pk-gtip { margin-left: auto; opacity: 0.78; }
 .pk-err {
+  flex: none;
   margin: 0; padding: 8px 12px; font-size: 11.5px; line-height: 1.55;
   color: #FFB020; background: rgba(255, 176, 32, 0.08);
   border-top: 1px solid rgba(255, 176, 32, 0.24);
 }
 .pk-item {
-  display: flex; align-items: center; gap: 10px; padding: 7px 8px;
+  display: flex; align-items: center; gap: 10px; padding: 5px 8px;
   border-radius: 9px; cursor: pointer; transition: background 0.16s;
 }
 .pk-item.hover { background: rgba(0, 212, 255, 0.1); }
@@ -596,7 +744,8 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
   width: 26px; height: 26px; border-radius: 8px;
   color: var(--primary); background: rgba(0, 212, 255, 0.1);
 }
-.pk-ico :deep(svg) { width: 15px; height: 15px; }
+.pk-ico-svg { display: inline-flex; align-items: center; justify-content: center; }
+.pk-ico :deep(svg) { width: 15px; height: 15px; flex: none; }
 .pk-body { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
 .pk-name { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-primary); }
 .pk-badge {
@@ -662,4 +811,24 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 .url-input::placeholder { color: var(--text-muted); }
 .hidden { display: none; }
 .tip { margin: 8px 0 0; font-size: 12px; color: var(--accent); }
+
+/* ---- 待强制调用的 MCP 工具 chip ---- */
+.tool-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  width: fit-content; max-width: 100%; margin-bottom: 8px; padding: 4px 8px 4px 6px;
+  border-radius: 8px; font-size: 12px;
+  color: var(--primary); background: rgba(0, 212, 255, 0.08);
+  border: 1px solid rgba(0, 212, 255, 0.32);
+}
+.tc-ico { flex: none; }
+.tc-label { color: var(--text-muted); }
+.tc-name { font-weight: 600; color: var(--text-primary); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-srv { color: var(--text-muted); font-size: 11px; }
+.tc-x {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; margin-left: 2px; padding: 0; border-radius: 50%;
+  background: transparent; border: 1px solid rgba(0, 212, 255, 0.3); color: var(--text-muted);
+  cursor: pointer; transition: all 0.18s;
+}
+.tc-x:hover { color: #fff; background: var(--accent); border-color: var(--accent); }
 </style>

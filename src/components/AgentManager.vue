@@ -132,6 +132,60 @@
                 <textarea v-model="form.presetQuestions" class="am-i am-area" rows="3" spellcheck="false" placeholder="帮我按模板生成本月报告"></textarea>
               </div>
 
+              <!-- Dify 接入：appKey 的真源放在「设置大模型」，智能体只保存对那条配置的引用 -->
+              <div class="am-block">
+                <div class="am-block-head">
+                  <span class="am-block-tit">Dify 接入</span>
+                  <button class="am-btn mini" type="button" :disabled="testing" @click="testDify">
+                    {{ testing ? '测试中…' : '测试连接' }}
+                  </button>
+                </div>
+                <div class="am-opts am-radios">
+                  <label class="am-check">
+                    <input v-model="form.difyMode" type="radio" value="" @change="testResult = null" /> 不启用（走大模型配置）
+                  </label>
+                  <label class="am-check">
+                    <input v-model="form.difyMode" type="radio" value="model" @change="testResult = null" /> 引用已有 Dify 模型配置
+                  </label>
+                  <label class="am-check">
+                    <input v-model="form.difyMode" type="radio" value="inline" @change="testResult = null" /> 直接填写 appKey
+                  </label>
+                </div>
+
+                <template v-if="form.difyMode === 'model'">
+                  <select v-model="form.difyModelId" class="am-i">
+                    <option value="">请选择一条 Dify 模型配置…</option>
+                    <option v-for="m in difyOptions" :key="m.id" :value="m.id">{{ m.label }}</option>
+                  </select>
+                  <p v-if="difyStale" class="am-vars warn">
+                    引用的模型配置已被删除，保存后该智能体会回落到聊天框当前选择的大模型；仍可以保存，改选其它配置即可覆盖。
+                  </p>
+                  <p v-else-if="!difyOptions.length" class="am-vars none">
+                    还没有 Dify 类型的模型配置，请先在右上角「设置模型」里新增（类型选 Dify 智能体 / 对话 或 Dify 工作流）。
+                  </p>
+                </template>
+
+                <div v-else-if="form.difyMode === 'inline'" class="am-grid">
+                  <label class="am-f span2">
+                    <span>应用 API 地址<em>Dify 应用的 API 基址（含 /v1），只填到主机名也可以，保存后自动补齐</em></span>
+                    <input v-model="form.difyBaseUrl" class="am-i font-mono" placeholder="http://10.0.0.5/v1" autocomplete="off" />
+                  </label>
+                  <label class="am-f">
+                    <span>appKey<em>该密钥会保存在本地智能体的 config 里；多处复用请改用「引用模型配置」</em></span>
+                    <input v-model="form.difyAppKey" class="am-i font-mono" type="password" autocomplete="off" placeholder="dataset-…" />
+                  </label>
+                  <label class="am-f">
+                    <span>应用类型<em>决定调用 /chat-messages 还是 /workflows/run</em></span>
+                    <select v-model="form.difyAppType" class="am-i">
+                      <option v-for="t in APP_TYPES" :key="t" :value="t">{{ APP_TYPE_LABELS[t] }}</option>
+                    </select>
+                  </label>
+                </div>
+
+                <p class="am-vars none">{{ difyNote }}</p>
+                <p v-if="testResult" class="am-vars" :class="testResult.ok ? 'ok' : 'warn'">{{ testResult.text }}</p>
+              </div>
+
               <div class="am-opts">
                 <label class="am-check"><input v-model="form.enabled" type="checkbox" /> 启用</label>
                 <label class="am-check"><input v-model="form.capabilities.thinking" type="checkbox" /> 支持思考模式</label>
@@ -170,7 +224,9 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
 import { useAgentStore } from '@/composables/useAgentStore'
-import { AGENT_ICON_KEYS, ICONS } from '@/api/agent'
+import { useModelStore } from '@/composables/useModelStore'
+import { AGENT_ICON_KEYS, APP_TYPES, ICONS } from '@/api/agent'
+import { PROVIDERS, isDifyProvider } from '@/utils/modelStore'
 import { extractVars, varsLabel } from '@/utils/promptVars'
 
 const props = defineProps({ open: { type: Boolean, default: false } })
@@ -180,12 +236,22 @@ const {
   agentState, addAgent, editAgent, removeAgent, restoreAgent,
   restoreAllFactoryAgents, listRemovedFactory, agentToForm, ensureLocalAgents
 } = useAgentStore()
+const { modelState, ensureModels } = useModelStore()
 
 const editing = ref(false)
 const formError = ref('')
 const promptRef = ref(null)
 const CATEGORY_PRESETS = ['通用', '报告', '写作', '质检']
 const ICON_OPTIONS = AGENT_ICON_KEYS
+/** Dify 应用类型文案（键与 api/agent.js 的 APP_TYPES 一一对应） */
+const APP_TYPE_LABELS = {
+  chat: 'Chat（对话）',
+  agent: 'Agent（智能体对话）',
+  completion: 'Completion（文本生成）',
+  workflow: 'Workflow（工作流）'
+}
+/** Dify /parameters 返回的 model_mode → 本系统 appType */
+const APP_TYPE_BY_MODE = { chat: 'chat', 'agent-chat': 'agent', agent: 'agent', completion: 'completion', workflow: 'workflow' }
 /** 变量占位符示例（模板插值会吞掉花括号，故用常量 + v-text 输出） */
 const VAR_SAMPLE = '{{变量名}}'
 
@@ -198,9 +264,13 @@ function iconKeyOf(svg) {
 const emptyForm = () => ({
   id: '', name: '', category: '报告', icon: ICONS.report, iconKey: 'report',
   description: '', tags: '', systemPrompt: '', presetQuestions: '',
-  capabilities: { thinking: true, vision: false }, enabled: true
+  capabilities: { thinking: true, vision: false }, enabled: true,
+  // Dify 接入：'' 不启用 / model 引用模型配置 / inline 直接填 appKey
+  difyMode: '', difyModelId: '', difyBaseUrl: '', difyAppKey: '', difyAppType: 'chat'
 })
 const form = reactive(emptyForm())
+const testing = ref(false)
+const testResult = ref(null)
 
 const sortedList = computed(() => [...agentState.list].sort((a, b) => (a.order ?? 100) - (b.order ?? 100)))
 const agentVars = (a) => extractVars(a?.systemPrompt)
@@ -210,9 +280,122 @@ const dirtyCount = computed(() => agentState.list.filter((a) => a.builtin && a.d
 
 const formVars = computed(() => extractVars(form.systemPrompt))
 
+// ============ Dify 接入 ============
+
+/** 「设置大模型」里所有 Dify 类型的条目，作为引用候选（带上原始条目以便取 baseUrl / apiKey） */
+const difyOptions = computed(() => (modelState.list || [])
+  .filter((m) => isDifyProvider(m.provider))
+  .map((m) => ({
+    id: String(m.id),
+    label: `${m.name} · ${PROVIDERS[m.provider]?.label || m.provider}`,
+    entry: m
+  })))
+
+/** 当前引用命中的模型配置条目；不启用 / 直接填写 / 条目已删除时为 null */
+const difyEntry = computed(() => (form.difyMode === 'model'
+  ? (difyOptions.value.find((o) => o.id === String(form.difyModelId)) || null)?.entry || null
+  : null))
+
+/** 选了「引用」但那条配置已被删除 */
+const difyStale = computed(() => form.difyMode === 'model' && !!String(form.difyModelId).trim() && !difyEntry.value)
+
+/** 表单底部的说明，随接入方式变化 */
+const difyNote = computed(() => {
+  if (form.difyMode === 'model') {
+    const e = difyEntry.value
+    if (!e) return difyStale.value ? '' : '进入会话时直连被引用的 Dify 应用，appKey 由该模型配置提供，改一处即可全局生效。'
+    return `进入会话时直连「${e.name}」对应的 Dify 应用（${e.baseUrl || '未填地址'}），提示词变量随 inputs 一并发送；Workflow 类型不保留会话 ID。`
+  }
+  if (form.difyMode === 'inline') return '仅这个智能体使用该 Dify 应用；地址与 appKey 保存在本地智能体的 config 字段里。'
+  return '不启用时，进入会话仍使用聊天框当前选择的大模型配置。'
+})
+
+/** 归一成 Dify API 基址：去掉误填的端点后缀，缺 /v1 自动补齐（与 runtimeFromModel 同规则） */
+function difyApiRoot(v) {
+  let base = String(v || '').trim().replace(/\/+$/, '')
+  base = base.replace(/\/(chat-messages|completion-messages|workflows\/run|parameters|info)$/i, '')
+  if (base && !/\/v\d+$/i.test(base)) base = `${base}/v1`
+  return base
+}
+
+/** 测试连接的目标地址与密钥：引用模式取被引用条目，直接填写模式取表单当前输入 */
+function difyTarget() {
+  if (form.difyMode === 'model') {
+    const e = difyEntry.value
+    return e ? { baseUrl: e.baseUrl, apiKey: e.apiKey, appType: String(e.appType || (e.provider === 'dify-workflow' ? 'workflow' : 'chat')) } : null
+  }
+  if (form.difyMode === 'inline') return { baseUrl: form.difyBaseUrl, apiKey: form.difyAppKey, appType: form.difyAppType }
+  return null
+}
+
+/**
+ * GET {apiBaseUrl}/parameters 探测应用可用性。
+ * 该接口是应用级元数据，返回 model_mode / opening_statement / user_input_form /
+ * suggested_questions / system_parameters 等，既能验证 appKey，也能纠正填错的应用类型。
+ */
+async function testDify() {
+  const t = difyTarget()
+  if (!t) {
+    testResult.value = { ok: false, text: '请先选择「引用已有 Dify 模型配置」或「直接填写 appKey」' }
+    return
+  }
+  const base = difyApiRoot(t.baseUrl)
+  const key = String(t.apiKey || '').trim()
+  if (!base) {
+    testResult.value = { ok: false, text: form.difyMode === 'model' ? '被引用的模型配置没有地址，请到「设置模型」补齐' : '请先填写 Dify 应用 API 地址' }
+    return
+  }
+  if (!key) {
+    testResult.value = { ok: false, text: form.difyMode === 'model' ? '被引用的模型配置没有 appKey，请到「设置模型」补齐' : '请先填写 appKey' }
+    return
+  }
+  testing.value = true
+  try {
+    const resp = await fetch(`${base}/parameters`, { headers: { Authorization: `Bearer ${key}` } })
+    if (!resp.ok) {
+      const hint = resp.status === 401 || resp.status === 403
+        ? 'appKey 无效，或该密钥没有这个应用的访问权限'
+        : resp.status === 404
+          ? '地址不对：请填应用的 API 基址（含 /v1），不是控制台页面地址'
+          : `HTTP ${resp.status}`
+      testResult.value = { ok: false, text: `连接失败：${hint}` }
+      emit('toast', { type: 'err', text: 'Dify 连接失败' })
+      return
+    }
+    const j = await resp.json().catch(() => ({}))
+    const mode = String(j.model_mode || '').trim().toLowerCase()
+    const detected = APP_TYPE_BY_MODE[mode]
+    let extra = ''
+    if (detected && detected !== t.appType) {
+      if (form.difyMode === 'inline') {
+        form.difyAppType = detected
+        extra = `，应用类型已按 model_mode 纠正为 ${APP_TYPE_LABELS[detected]}`
+      } else {
+        extra = `，但该模型配置标注的类型是 ${APP_TYPE_LABELS[t.appType] || t.appType}，与探测到的 ${APP_TYPE_LABELS[detected]} 不一致，请到「设置模型」修改`
+      }
+    }
+    const inputs = Array.isArray(j.user_input_form) ? j.user_input_form.length : 0
+    const questions = Array.isArray(j.suggested_questions) ? j.suggested_questions.length : 0
+    testResult.value = {
+      ok: true,
+      text: `应用可用${mode ? `（model_mode: ${mode}）` : '（响应未返回 model_mode，按已选类型调用）'}：`
+        + `开场白${j.opening_statement ? '已配置' : '未配置'}、输入变量 ${inputs} 个、预设问题 ${questions} 条${extra}`
+    }
+    emit('toast', { type: 'ok', text: 'Dify 应用可用' })
+  } catch (e) {
+    testResult.value = {
+      ok: false,
+      text: `请求未能发出：${String(e?.message || e || '未知错误')}（地址不可达、证书不受信，或被浏览器 CORS 拦截）`
+    }
+    emit('toast', { type: 'err', text: 'Dify 地址不可达' })
+  } finally {
+    testing.value = false
+  }
+}
+
 watch(() => props.open, async (v) => {
   if (!v) return
-  await ensureLocalAgents()
+  await Promise.all([ensureLocalAgents(), ensureModels()])
   editing.value = false
   formError.value = ''
 })
@@ -224,6 +407,7 @@ function onIconChange() {
 function startAdd() {
   Object.assign(form, emptyForm())
   formError.value = ''
+  testResult.value = null
   editing.value = true
 }
 
@@ -231,6 +415,7 @@ function startEdit(a) {
   Object.assign(form, agentToForm(a))
   form.iconKey = iconKeyOf(form.icon)
   formError.value = ''
+  testResult.value = null
   editing.value = true
 }
 
@@ -281,6 +466,7 @@ async function onRestoreAll() {
 function cancel() {
   editing.value = false
   formError.value = ''
+  testResult.value = null
 }
 
 function close() {
@@ -389,12 +575,15 @@ select.am-i { cursor: pointer; }
 .am-block { margin-top: 14px; display: flex; flex-direction: column; gap: 6px; }
 .am-block-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .am-block-tit { font-size: 12px; color: var(--text-secondary); }
+.am-radios { margin-top: 2px; }
 .am-vars {
   margin: 0; padding: 8px 10px; border-radius: 8px; font-size: 11.8px; line-height: 1.6;
   color: var(--primary); background: rgba(0, 212, 255, 0.06); border: 1px solid rgba(0, 212, 255, 0.18);
 }
 .am-vars.none { color: #9FB2C9; background: rgba(150, 170, 200, 0.06); border-color: rgba(150, 170, 200, 0.18); }
 .am-vars b { font-weight: 600; }
+.am-vars.warn { color: #FFD37A; background: rgba(255, 200, 87, 0.08); border-color: rgba(255, 200, 87, 0.28); }
+.am-vars.ok { color: var(--secondary); background: rgba(0, 255, 136, 0.07); border-color: rgba(0, 255, 136, 0.24); }
 .am-opts { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 14px; }
 .am-check { display: flex; align-items: center; gap: 6px; font-size: 12.3px; color: var(--text-secondary); cursor: pointer; }
 .am-check input { accent-color: var(--primary); }

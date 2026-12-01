@@ -60,9 +60,15 @@ function withDifySlot(task) {
 
 /**
  * Dify 侧的用户标识（用于会话隔离、审计与限流）。
- * 首次生成后固化在 localStorage，与规划文档 P2-1 约定一致。
+ * 不传参数时行为不变：首次生成 `znt-xxx` 后固化在 localStorage，与规划文档 P2-1 约定一致。
+ *
+ * Dify 只用 appKey 鉴权，user 位由调用方决定粒度。传入智能体标识 / 登录账号时拼成
+ * `agentToken:userId`，让同一个 Dify 应用在「不同智能体 × 不同用户」下天然隔离会话；
+ * 某一段为空就只保留有值的那段，两段都拿不到才降级回匿名串。
  */
-export function difyUser() {
+export function difyUser(agentToken = '', userId = '') {
+  const parts = [String(agentToken || '').trim(), String(userId || '').trim()].filter(Boolean)
+  if (parts.length) return parts.join(':')
   const KEY = 'dify_user'
   try {
     const saved = localStorage.getItem(KEY)
@@ -73,6 +79,20 @@ export function difyUser() {
   } catch (e) {
     return `znt-${Math.random().toString(36).slice(2, 10)}`
   }
+}
+
+/** 登录账号：本系统登录成功后写入 localStorage.username（见 views/LoginView.vue） */
+function loginUserName() {
+  try { return String(localStorage.getItem('username') || '').trim() } catch (e) { return '' }
+}
+
+/**
+ * 业务智能体场景下的 user 位：优先中枢的 agentToken，拿不到就用本地智能体 ID，
+ * 再拼上当前登录账号。中枢未下发 agentToken 时不影响会话隔离粒度。
+ */
+export function difyUserForAgent(agent) {
+  if (!agent) return difyUser()
+  return difyUser(String(agent.agentToken || agent.id || ''), loginUserName())
 }
 
 const emptyResult = (extra = {}) => ({
@@ -105,12 +125,102 @@ export function mapDifyError(resp, text = '') {
     const j = JSON.parse(text)
     detail = j?.message || j?.error?.message || j?.code || detail
   } catch (e) { /* 保留原始文本 */ }
-  const hint = resp.status === 400 ? '（参数错误：检查 inputs 变量名与 API 类型）'
+  // 工作流型应用把输入变量声明为必填，缺哪个 Dify 就回「xxx is required in input form」
+  const requiredHit = /([A-Za-z_]\w*)\s+is required in input form/i.exec(detail)
+  const hint = resp.status === 400
+    ? (/agent_access_token/i.test(detail)
+      ? '（应用把 agent_access_token 声明为必填输入，本次请求没带上：请到「数据源设置」填写 agent_access_token，或在会话顶部「提示词变量」里填）'
+      : requiredHit
+        ? `（Dify 应用要求填写输入变量 ${requiredHit[1]}：点会话顶部的「提示词变量」补上后再发送）`
+        : '（参数错误：检查 inputs 变量名与 API 类型）')
     : (resp.status === 401 || resp.status === 403) ? '（API Key 无效或未授权）'
       : resp.status === 404 ? '（接口不存在：baseUrl 是否已含 /v1、应用类型是否选错）'
         : resp.status === 429 ? '（触发限流，稍后重试）'
           : resp.status >= 500 ? '（Dify 服务端异常）' : ''
   return `HTTP ${resp.status}${hint}：${detail}`
+}
+
+/**
+ * 部分 Dify 应用（工作流 / 对话流）会把 agent_access_token 声明为必填输入变量，不带就直接 400。
+ * 令牌统一存在「数据源设置」里（与 MCP 工具共用同一份），由设置层注入取值函数，
+ * api 层不直接依赖存储，保持无副作用。
+ */
+let accessTokenProvider = () => ''
+export function setDifyAccessTokenProvider(fn) {
+  accessTokenProvider = typeof fn === 'function' ? fn : () => ''
+}
+
+/** 请求前补齐 agent_access_token：显式传了（含会话「提示词变量」）就不覆盖 */
+function withAccessToken(inputs) {
+  const merged = { ...(inputs || {}) }
+  const cur = merged.agent_access_token
+  if (cur !== undefined && cur !== null && cur !== '') return merged
+  const token = accessTokenProvider()
+  if (token) merged.agent_access_token = token
+  return merged
+}
+
+/**
+ * 这些名字是「本轮问题」的常见写法，工作流里通常就是用户这句话的内容。
+ * 命中的输入变量不进「提示词变量」弹窗，发送时直接用聊天文本填，免得每条消息都手打一遍。
+ */
+export const DIFY_CHAT_INPUTS = ['query', 'q', 'question', 'input', 'text', 'content', 'keyword']
+
+/**
+ * 读取应用声明的输入变量（GET /parameters 的 user_input_form）。
+ *
+ * 工作流 / 对话流常把 idCard、query 之类声明成必填，请求里少了就 400
+ * 「xxx is required in input form」。进入会话时先把清单取回来，交给「提示词变量」弹窗渲染、
+ * 发送前做闸门，用户填过一次就随会话保存。
+ *
+ * 结果按「地址 + 密钥」缓存在内存里，密钥不变就不重复探测；密钥换了自然换 key。
+ */
+const inputFormCache = new Map()
+
+/** user_input_form → 统一的 { name, label, required, type, options } */
+function normalizeInputForm(form) {
+  const out = []
+  ;(Array.isArray(form) ? form : []).forEach((item) => {
+    if (!item || typeof item !== 'object') return
+    const kind = Object.keys(item)[0]
+    const d = (item[kind] && typeof item[kind] === 'object') ? item[kind] : {}
+    const name = String(d.variable || '').trim()
+    if (!name) return
+    out.push({
+      name,
+      label: String(d.label || '').trim() || name,
+      required: !!d.required,
+      type: kind === 'paragraph' ? 'textarea'
+        : kind === 'select' ? 'select'
+          : kind === 'number' ? 'number'
+            : kind === 'file' ? 'file' : 'text',
+      options: Array.isArray(d.options) ? d.options : []
+    })
+  })
+  return out
+}
+
+/**
+ * @param {{baseUrl:string, apiKey:string}} cfg
+ * @param {{force?:boolean}} opts force=true 时忽略缓存重新探测（改了 Dify 应用后手动刷新用）
+ * @returns {Promise<Array>} 探测失败返回空数组，不抛异常
+ */
+export async function fetchAppInputForm(cfg, { force = false } = {}) {
+  const base = String((cfg && cfg.baseUrl) || '').replace(/\/+$/, '')
+  const apiKey = String((cfg && cfg.apiKey) || '')
+  if (!base || !apiKey) return []
+  const cacheKey = `${base}|${apiKey}`
+  if (!force && inputFormCache.has(cacheKey)) return inputFormCache.get(cacheKey)
+  try {
+    const resp = await fetch(`${base}/parameters`, { headers: { Authorization: `Bearer ${apiKey}` } })
+    if (!resp.ok) return []
+    const json = await resp.json()
+    const specs = normalizeInputForm(json && json.user_input_form)
+    inputFormCache.set(cacheKey, specs)
+    return specs
+  } catch (e) {
+    return []
+  }
 }
 
 function difyHeaders(cfg) {
@@ -174,7 +284,7 @@ export async function runChat({ cfg, query, inputs = {}, conversationId = '', us
 
   const url = completionUrl({ ...cfg, provider })
   const body = {
-    inputs: { ...(cfg.inputs && typeof cfg.inputs === 'object' ? cfg.inputs : {}), ...(inputs || {}) },
+    inputs: withAccessToken({ ...(cfg.inputs && typeof cfg.inputs === 'object' ? cfg.inputs : {}), ...(inputs || {}) }),
     query: String(query || ''),
     conversation_id: conversationId || '',
     user: user || cfg.difyUser || difyUser(),
@@ -293,7 +403,7 @@ export async function runWorkflow({ cfg, inputs = {}, mode, user, signal, onEven
   const runMode = String(mode || cfg.responseMode || 'blocking').toLowerCase()
   const url = completionUrl({ ...cfg, provider: 'dify-workflow' })
   const body = {
-    inputs: { ...(cfg.inputs && typeof cfg.inputs === 'object' ? cfg.inputs : {}), ...(inputs || {}) },
+    inputs: withAccessToken({ ...(cfg.inputs && typeof cfg.inputs === 'object' ? cfg.inputs : {}), ...(inputs || {}) }),
     response_mode: runMode === 'async' ? 'async' : (runMode === 'streaming' ? 'streaming' : 'blocking'),
     user: user || cfg.difyUser || difyUser()
   }
@@ -558,12 +668,25 @@ export function runtimeToCfg(runtime = {}) {
  * 业务智能体统一入口：chat/agent/completion 走 /chat-messages，workflow 走 /workflows/run。
  * 提示词里的 {{变量}} 与中枢 declare 的变量都作为 inputs 下发（Dify 侧自有 Prompt 变量语法）。
  */
-export async function callDifyAgent({ runtime, query, inputs = {}, conversationId = '', signal, onDelta, onReasoning, onProgress }) {
+export async function callDifyAgent({ runtime, query, inputs = {}, conversationId = '', user = '', signal, onDelta, onReasoning, onProgress }) {
   const cfg = runtimeToCfg(runtime)
   const merged = { ...(cfg.inputs || {}), ...(inputs || {}) }
+  // 业务智能体的 agentToken 就是 Dify 应用声明的必填输入 agent_access_token；
+  // 显式填过（会话「提示词变量」）则以人填的为准
+  const token = String((runtime && runtime.agentToken) || '').trim()
+  if (token) {
+    const cur = merged.agent_access_token
+    if (cur === undefined || cur === null || cur === '') merged.agent_access_token = token
+  }
   if (cfg.provider === 'dify-workflow') {
     const mode = cfg.responseMode === 'streaming' ? 'streaming' : (cfg.responseMode === 'async' ? 'async' : 'blocking')
-    const r = await runWorkflow({ cfg, inputs: { ...merged, query }, mode, signal, onProgress })
+    // 工作流是一次性运行，协议上没有 conversation_id，会话延续只能靠 user + inputs。
+    // 工作流入参由用户在弹窗里逐项填写（query 也是其中一项，不再拿聊天文本顶替），
+    // 只有在用户没填 query 且应用确实需要时才用本轮文本兜底。
+    const wfInputs = { ...merged }
+    const curQuery = wfInputs.query
+    if (curQuery === undefined || curQuery === null || curQuery === '') wfInputs.query = query
+    const r = await runWorkflow({ cfg, inputs: wfInputs, user, mode, signal, onProgress })
     if (r.async) return pollWorkflowTask({ cfg, taskId: r.taskId, signal, onProgress })
     return r
   }
@@ -572,6 +695,7 @@ export async function callDifyAgent({ runtime, query, inputs = {}, conversationI
     query,
     inputs: merged,
     conversationId,
+    user,
     // completion 型应用不支持流式；其余按配置，默认流式
     stream: cfg.responseMode === 'streaming' && cfg.appType !== 'completion',
     signal, onDelta, onReasoning

@@ -50,6 +50,15 @@
     <span>默认开启思考模式</span>
   </label>
 
+  <label class="field">
+    <span>MCP 工具 · agent_access_token</span>
+    <input v-model.trim="form.mcpAgentAccessToken" type="password" placeholder="调用 MCP 技能时自动作为参数注入" autocomplete="off" />
+  </label>
+  <p class="desc">
+    所有 MCP 工具调用（含「/ 显式选择」和模型自主 function-calling）都会自动带上此 token；
+    留空则不注入，由 MCP 服务自身的注入参数兜底。
+  </p>
+
   <div v-if="result" class="result" :class="{ ok: result.ok }">
     <span>{{ result.ok ? '连通正常' : '不可用' }}</span>
     <span class="rtxt">{{ result.msg }}</span>

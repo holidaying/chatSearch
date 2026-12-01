@@ -58,7 +58,7 @@
           <header class="g-head">
             <h2 class="g-title">{{ g.label }}</h2>
             <span class="g-count">{{ g.items.length }}</span>
-            <p class="g-tip">{{ g.tip }}</p>
+            <p v-if="g.tip" class="g-tip">{{ g.tip }}</p>
           </header>
 
           <div v-if="g.items.length" class="grid">
@@ -75,7 +75,7 @@
                   <h3 class="c-name">{{ a.name }}</h3>
                   <span class="c-cat">{{ a.category }}</span>
                 </div>
-                <span class="c-use">
+                <span v-if="g.key !== 'hub'" class="c-use">
                   开始对话
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                     <line x1="5" y1="12" x2="19" y2="12" /><polyline points="12 5 19 12 12 19" />
@@ -92,12 +92,33 @@
               <div class="c-foot">
                 <span v-if="a.capabilities?.thinking" class="cap think">思考模式</span>
                 <span v-if="a.capabilities?.vision" class="cap vision">图片理解</span>
-                <span class="cap preset">{{ a.presetQuestions.length }} 个预设问题</span>
                 <span v-if="varCount(a)" class="cap vars">变量 {{ varCount(a) }}</span>
                 <span v-if="originOf(a)" class="cap" :class="originOf(a).cls">{{ originOf(a).label }}</span>
                 <span v-if="g.key === 'hub'" class="cap hub">中枢下发</span>
-                <span v-if="a.runtime?.kind === 'dify'" class="cap remote" v-text="difyLabel(a)" />
+                <span v-if="difyLabel(a)" class="cap remote" v-text="difyLabel(a)" />
                 <span v-if="usedIds.has(a.id)" class="cap used">已有会话</span>
+              </div>
+
+              <div v-if="g.key === 'hub'" class="c-acts">
+                <button class="c-go" type="button" title="创建会话并进入聊天助手" @click.stop="enter(a)">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 20l1-4.9a8.4 8.4 0 1 1 17-3.6z" />
+                  </svg>
+                  开始对话
+                </button>
+                <span class="c-gap"></span>
+                <button
+                  class="c-bind"
+                  :class="{ bound: isBound(a.id) }"
+                  type="button"
+                  :title="isBound(a.id) ? '已绑定本地 Dify 运行时，点击修改' : '为该业务智能体绑定 Dify 应用（引用模型配置或直接填 appKey）'"
+                  @click.stop="openBind(a)"
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M9 3v6M15 3v6" /><path d="M6 9h12v3a6 6 0 0 1-12 0z" /><path d="M12 18v3" />
+                  </svg>
+                  {{ isBound(a.id) ? '已接入 Dify' : '接入 Dify' }}
+                </button>
               </div>
             </article>
           </div>
@@ -118,10 +139,14 @@
         <b>业务智能体</b>从中枢管理系统「智能体管理」拉取（默认 <span class="font-mono">{{ DEFAULT_HUB_API_URL }}</span>，
         可在右上角设置中改「中枢地址」，需已登录中枢）。点击卡片会创建带 agentId 的会话并跳转聊天助手；
         若智能体的系统提示词里写了 <span class="font-mono">{{ VAR_SAMPLE }}</span> 占位符，进入会话时会先弹窗填写，填写结果会替换进提示词后再送给大模型。
+        业务智能体可点击卡片上的「接入 Dify」绑定 Dify 应用（引用「设置大模型」里的 Dify 配置或直接填 appKey），
+        绑定只存在本浏览器并与中枢数据合并生效，不会回写中枢。
       </p>
     </div>
 
     <AgentManager :open="mgrOpen" @close="mgrOpen = false" @toast="toast" />
+
+    <HubBindDialog :open="bindOpen" :agent="bindAgent" @close="bindOpen = false" @toast="toast" />
 
     <Transition name="toast">
       <div v-if="tip" class="page-toast">{{ tip }}</div>
@@ -134,9 +159,11 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppHeader from '@/components/AppHeader.vue'
 import AgentManager from '@/components/AgentManager.vue'
+import HubBindDialog from '@/components/HubBindDialog.vue'
 import { useChatStore } from '@/composables/useChatStore'
 import { agentCategories, splitAgentGroups, DEFAULT_HUB_API_URL } from '@/api/agent'
-import { varSpecs } from '@/composables/useAgentVars'
+import { varSpecs, agentRuntime } from '@/composables/useAgentVars'
+import { ensureBindsLoaded, isBound } from '@/utils/hubBindStore'
 
 const router = useRouter()
 const { state, openAgentSession, initChat, ensureAgents } = useChatStore()
@@ -149,12 +176,22 @@ const loading = ref(true)
 const error = ref('')
 const mgrOpen = ref(false)
 const tip = ref('')
+const bindOpen = ref(false)
+const bindAgent = ref(null)
 
 let tipTimer = null
-function toast(msg) {
-  tip.value = msg
+function toast(payload) {
+  tip.value = typeof payload === 'string' ? payload : String(payload?.text ?? '')
+  if (!tip.value) return
   clearTimeout(tipTimer)
   tipTimer = setTimeout(() => { tip.value = '' }, 2400)
+}
+
+/** 打开中枢业务智能体的本地 Dify 绑定弹窗（不触发卡片的进入会话） */
+function openBind(a) {
+  if (!a) return
+  bindAgent.value = a
+  bindOpen.value = true
 }
 
 /** 通用 + 中枢业务智能体，与聊天输入框的智能体候选共用同一份缓存 */
@@ -167,18 +204,20 @@ function varCount(a) {
   return a ? varSpecs(a).length : 0
 }
 
-/** 中枢 config 指定的 Dify 运行时角标 */
+/** Dify 运行时角标（中枢 config 内联 或 本地绑定 / 「设置大模型」的 Dify 条目），非 Dify 返回空串 */
 function difyLabel(a) {
-  const t = a?.runtime?.appType
-  return t === 'workflow' ? 'Dify 工作流' : 'Dify 智能体'
+  const rt = agentRuntime(a)
+  if (rt.kind !== 'dify') return ''
+  const base = rt.appType === 'workflow' ? 'Dify 工作流' : 'Dify 智能体'
+  return isBound(a?.id) ? `${base} · 本地` : base
 }
 
-/** 来源标识：出厂未改 / 已修改 / 自建 / 外部接口（中枢与远程下发的不标注） */
+/** 来源标识：已修改 / 自建 / 外部接口（出厂未改不标注，中枢下发的也不标注） */
 function originOf(a) {
   if (!a || a.source === 'hub' || a.source === 'remote') {
     return a?.source === 'remote' ? { cls: 'remote', label: '接口下发' } : null
   }
-  if (a.builtin) return a.dirty ? { cls: 'dirty', label: '已修改' } : { cls: 'factory', label: '出厂' }
+  if (a.builtin) return a.dirty ? { cls: 'dirty', label: '已修改' } : null
   return { cls: 'custom', label: '自建' }
 }
 
@@ -217,6 +256,7 @@ async function enter(a) {
 }
 
 onMounted(async () => {
+  ensureBindsLoaded()
   await initChat()
   await load()
 })
@@ -339,11 +379,41 @@ onMounted(async () => {
 .c-icon :deep(svg) { width: 21px; height: 21px; }
 .card:hover .c-icon { color: var(--secondary); border-color: rgba(0, 255, 136, 0.4); background: rgba(0, 255, 136, 0.1); }
 .c-head { flex: 1; min-width: 0; }
-.c-name { margin: 0; font-size: 15.5px; font-weight: 600; color: var(--text-primary); }
+/* 名称最多两行，保证同组卡片高度一致、不参差 */
+.c-name {
+  margin: 0; font-size: 15.5px; font-weight: 600; color: var(--text-primary);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 .c-cat { font-size: 11.5px; color: var(--text-muted); }
+/* 悬浮提示脱离文档流，不再挤占标题宽度 */
 .c-use {
-  display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
-  font-size: 12px; color: var(--primary); opacity: 0; transform: translateX(-6px); transition: all 0.25s;
+  position: absolute; top: 18px; right: 18px; z-index: 1;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding-left: 26px; font-size: 12px; color: var(--primary);
+  background: linear-gradient(90deg, transparent, rgba(8, 11, 22, 0.92) 42%);
+  opacity: 0; transform: translateX(-6px); transition: all 0.25s; pointer-events: none;
+}
+/* 业务智能体的 Dify 接入入口独占一行，已绑定时高亮 */
+.c-acts { display: flex; align-items: center; gap: 8px; }
+/* 主操作（进入对话）靠左且高亮，绑定入口降为次要样式靠右，避免两个动作互相误点 */
+.c-go {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 28px; padding: 0 12px; border-radius: 8px; cursor: pointer;
+  background: rgba(0, 212, 255, 0.14); border: 1px solid rgba(0, 212, 255, 0.4);
+  color: var(--primary); font-family: inherit; font-size: 12px; font-weight: 500;
+  transition: all 0.2s;
+}
+.c-go:hover { background: rgba(0, 212, 255, 0.26); border-color: var(--primary); }
+.c-gap { flex: 1; }
+.c-bind {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 28px; padding: 0 12px; border-radius: 8px; cursor: pointer;
+  background: rgba(179, 136, 255, 0.1); border: 1px solid rgba(179, 136, 255, 0.3);
+  color: #B388FF; font-family: inherit; font-size: 12px; transition: all 0.2s;
+}
+.c-bind:hover { border-color: #B388FF; background: rgba(179, 136, 255, 0.2); color: #D6BCFF; }
+.c-bind.bound {
+  background: rgba(0, 255, 136, 0.12); border-color: rgba(0, 255, 136, 0.4); color: var(--secondary);
 }
 .card:hover .c-use { opacity: 1; transform: none; }
 .c-desc {
@@ -361,7 +431,6 @@ onMounted(async () => {
 .cap.hub { color: var(--primary); border-color: rgba(0, 212, 255, 0.34); background: rgba(0, 212, 255, 0.1); }
 .cap.used { color: var(--accent); border-color: rgba(255, 107, 53, 0.34); background: rgba(255, 107, 53, 0.1); }
 .cap.vars { color: #FFD166; border-color: rgba(255, 209, 102, 0.34); background: rgba(255, 209, 102, 0.1); }
-.cap.factory { color: #8296B0; border-color: rgba(130, 150, 176, 0.3); background: rgba(130, 150, 176, 0.1); }
 .cap.dirty { color: #4CC9F0; border-color: rgba(76, 201, 240, 0.34); background: rgba(76, 201, 240, 0.1); }
 .cap.custom { color: var(--secondary); border-color: rgba(0, 255, 136, 0.3); background: rgba(0, 255, 136, 0.08); }
 .cap.remote { color: #B388FF; border-color: rgba(179, 136, 255, 0.3); background: rgba(179, 136, 255, 0.09); }

@@ -17,12 +17,13 @@
  */
 import { idbGet, idbSet, idbDel } from './idb'
 import { CHAT_KEYS, newId } from './chatStore'
-import { FACTORY_IDS, factoryAgents, normalizeAgent, resolveIcon } from '@/api/agent'
+import { APP_TYPES, FACTORY_IDS, factoryAgents, normalizeAgent, resolveIcon } from '@/api/agent'
 
 const str = (v, d = '') => (v === undefined || v === null ? d : String(v))
 
 /** 参与「是否与出厂一致」比较的字段（排除 order / 派生字段） */
 function canonical(agent) {
+  const rt = agent.runtime || {}
   return JSON.stringify({
     n: str(agent.name),
     d: str(agent.description),
@@ -31,7 +32,10 @@ function canonical(agent) {
     t: (agent.tags || []).map(String),
     p: str(agent.systemPrompt),
     q: (agent.presetQuestions || []).map(String),
-    v: [!!agent.capabilities?.thinking, !!agent.capabilities?.vision, !!agent.enabled]
+    v: [!!agent.capabilities?.thinking, !!agent.capabilities?.vision, !!agent.enabled],
+    // Dify 接入方式（引用的模型条目 / 内联地址与密钥）同样属于「改过出厂定义」
+    m: str(agent.difyModelId),
+    r: [str(rt.kind), str(rt.apiBaseUrl), str(rt.apiKey), str(rt.appType)].join('|')
   })
 }
 
@@ -203,6 +207,14 @@ export function formToPatch(form) {
   const toArr = (v, sep) => (Array.isArray(v)
     ? v.map((x) => str(x).trim()).filter(Boolean)
     : str(v).split(sep).map((x) => x.trim()).filter(Boolean))
+  // Dify 接入三态：
+  //   model  → 只记 difyModelId，appKey 的真源留在「设置大模型」那条条目里（单一真源）
+  //   inline → 写进 config，走中枢 agent_info.config 同一条解析与持久化路径
+  //   其它   → 两个字段都清空，回落到「设置大模型」里当前选中的模型
+  const difyMode = str(form.difyMode)
+  const inlineBase = str(form.difyBaseUrl).trim().replace(/\/+$/, '')
+  const inlineKey = str(form.difyAppKey).trim()
+  const inlineAppType = str(form.difyAppType).trim().toLowerCase()
   return {
     name: str(form.name).trim(),
     description: str(form.description).trim(),
@@ -215,13 +227,25 @@ export function formToPatch(form) {
       thinking: !!form.capabilities?.thinking,
       vision: !!form.capabilities?.vision
     },
-    enabled: form.enabled !== false
+    enabled: form.enabled !== false,
+    difyModelId: difyMode === 'model' ? str(form.difyModelId).trim() : '',
+    config: difyMode === 'inline' && inlineBase && inlineKey
+      ? {
+        kind: 'dify',
+        appType: APP_TYPES.includes(inlineAppType) ? inlineAppType : 'chat',
+        apiBaseUrl: inlineBase,
+        apiKey: inlineKey,
+        inputs: {},
+        declare: []
+      }
+      : ''
   }
 }
 
 /** 实体 → 表单初值（icon 存的是 svg，回填时保留原文，下拉框按 svg 反查键名） */
 export function agentToForm(agent) {
   const a = agent || {}
+  const rt = a.runtime && a.runtime.kind === 'dify' ? a.runtime : null
   return {
     id: str(a.id),
     name: str(a.name),
@@ -232,6 +256,12 @@ export function agentToForm(agent) {
     systemPrompt: str(a.systemPrompt),
     presetQuestions: (a.presetQuestions || []).join('\n'),
     capabilities: { thinking: !!a.capabilities?.thinking, vision: !!a.capabilities?.vision },
-    enabled: a.enabled !== false
+    enabled: a.enabled !== false,
+    // Dify 接入：内联 runtime 优先于引用（与 resolveAgentRuntime 的优先级一致）
+    difyMode: rt ? 'inline' : (str(a.difyModelId).trim() ? 'model' : ''),
+    difyModelId: str(a.difyModelId),
+    difyBaseUrl: rt ? str(rt.apiBaseUrl) : '',
+    difyAppKey: rt ? str(rt.apiKey) : '',
+    difyAppType: rt ? str(rt.appType, 'chat') : 'chat'
   }
 }

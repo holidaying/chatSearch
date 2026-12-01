@@ -20,8 +20,15 @@ export const CHAT_KEYS = {
   sessions: 'chat:sessions',
   settings: 'chat:settings',
   models: 'chat:models',
+  /** 预置模型模板的播种版本号，用于给存量用户增量补入新增预置（不重复加用户已删的） */
+  modelsSeed: 'chat:models:seed',
   /** 通用智能体（本系统维护，可增删改查），见 utils/agentStore.js */
   agents: 'chat:agents',
+  /**
+   * 中枢业务智能体的本地 Dify 绑定覆盖表，见 utils/hubBindStore.js。
+   * 中枢下发的是公共定义，本地只补「这条业务智能体走哪个 Dify 应用」，不回写中枢。
+   */
+  hubBinds: 'chat:hubBinds',
   msgs: (sessionId) => `chat:msgs:${sessionId}`
 }
 
@@ -37,7 +44,9 @@ export const DEFAULT_SETTINGS = {
   /** 当前选中的自定义模型 ID；空串 = 使用内置演示 / 后端接口默认模型 */
   modelId: '',
   /** 融合查询绑定的 Dify 工作流模型 ID；空串 = 不启用（走演示数据） */
-  difyQueryWorkflowId: ''
+  difyQueryWorkflowId: '',
+  /** MCP 工具调用时自动注入的 agent_access_token；空串 = 不注入（由服务端 injectDefaults 兜底） */
+  mcpAgentAccessToken: ''
 }
 
 let idSeq = 0

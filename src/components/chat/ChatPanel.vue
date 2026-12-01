@@ -53,17 +53,16 @@
             </button>
           </div>
         </div>
-        <ChatSettings :settings="state.settings" @save="onSaveSettings" />
       </div>
     </header>
 
-    <!-- 消息流 -->
+    <!-- 消息流（presets 固定传空：预设问题不再在界面展示，智能体字段与管理表单保留，随时可恢复） -->
     <MessageList
       ref="listRef"
       :messages="messages"
       :agent-name="agent?.name || ''"
       :agent-icon="agent?.icon || ''"
-      :presets="agent?.presetQuestions || []"
+      :presets="[]"
       :has-more="state.hasMore"
       :loading="state.messagesLoading"
       :title="agent ? `${agent.name}` : '开始新的对话'"
@@ -118,7 +117,6 @@ import { computed, onMounted, ref } from 'vue'
 import MessageList from './MessageList.vue'
 import ChatComposer from './ChatComposer.vue'
 import ExportMenu from './ExportMenu.vue'
-import ChatSettings from './ChatSettings.vue'
 import { useChatStore } from '@/composables/useChatStore'
 import { useAgentVars } from '@/composables/useAgentVars'
 import { copyText, safeFileName } from '@/utils/markdown'
@@ -131,9 +129,9 @@ const emit = defineEmits(['image-click'])
 const {
   state, activeSession, activeAgent, isRemote,
   sendMessage, stopStreaming, regenerateLast, addToolMessage,
-  loadMoreMessages, clearSessionMessages, updateSettings,
+  loadMoreMessages, clearSessionMessages,
   modelChoices, chooseModel, directModel, activeModelId,
-  ensureAgents, openAgentSession
+  ensureAgents, openAgentSession, cancelPendingWorkflowSend
 } = useChatStore()
 
 const messages = computed(() => state.messages)
@@ -143,7 +141,7 @@ const listRef = ref(null)
 const composerRef = ref(null)
 const tip = ref('')
 
-const { openVarsDialog, varSpecs } = useAgentVars()
+const { openVarsDialog, varSpecs, agentRuntime } = useAgentVars()
 
 /** 当前智能体需填写的变量名（提示词 {{变量}} ∪ 中枢 declare / Dify inputs） */
 const agentVars = computed(() => varSpecs(agent.value).map((v) => v.name))
@@ -151,7 +149,7 @@ const varsFilled = computed(() => {
   const saved = session.value?.agentVariables || {}
   return agentVars.value.filter((n) => String(saved[n] ?? '').trim()).length
 })
-const varsTip = computed(() => (agent.value?.runtime?.kind === 'dify'
+const varsTip = computed(() => (agentRuntime(agent.value).kind === 'dify'
   ? '填写 Dify 应用的输入变量，随本次请求的 inputs 一并发送'
   : '填写智能体提示词变量，填写结果会替换进系统提示词后再送给大模型'))
 
@@ -185,6 +183,8 @@ function openVars() {
     toast('请先创建该智能体的会话再填写变量')
     return
   }
+  // 从角标手动打开：这不是「发送被拦住」的那次确认，别让保存后自动补发旧草稿
+  cancelPendingWorkflowSend()
   openVarsDialog({ sessionId: session.value.id, agent: agent.value, session: session.value })
 }
 
@@ -197,7 +197,8 @@ function toast(msg) {
 
 async function onSend({ text, images, thinking }) {
   const res = await sendMessage({ text, images, thinking })
-  if (!res.ok && res.error) {
+  // quiet：工作流「确认入参」这种主动拦截，不当成错误提示，也不把草稿退回输入框
+  if (!res.ok && res.error && !res.quiet) {
     toast(res.error)
     // 变量未填被拦截：把草稿退回输入框，别让人白打一遍字
     if (res.needsVars) composerRef.value?.restoreDraft({ text, images })
@@ -235,13 +236,6 @@ async function clear() {
 
 function loadMore() {
   loadMoreMessages()
-}
-
-async function onSaveSettings(patch) {
-  await updateSettings(patch)
-  // 数据源地址变了就重新拉一次智能体（通用 + 中枢业务智能体）
-  if (patch.hubApiUrl !== undefined || patch.agentApiUrl !== undefined) ensureAgents(true)
-  toast(`已保存：${patch.dataMode === 'remote' ? '后端接口模式' : '本地入库模式'}`)
 }
 
 async function onModelChange(v) {

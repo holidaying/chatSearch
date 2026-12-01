@@ -6,6 +6,7 @@
  * 鉴权与业务智能体一致，复用 localStorage 的 Admin-Token。
  */
 import { DEFAULT_HUB_API_URL } from './agent'
+import { getHubLoginHint, getHubToken } from './hub'
 
 const STATUS_META = {
   0: { label: '待发布', tone: 'gray' },
@@ -78,7 +79,11 @@ export async function requestHubSkills({ apiUrl: base, keyword = '', pageSize = 
   try { payload = text ? JSON.parse(text) : null } catch (e) { payload = null }
 
   if (resp.status === 401 || resp.status === 403) {
-    return { ok: false, error: `需要中枢登录态（HTTP ${resp.status}）：请先登录中枢管理系统获取 Admin-Token` }
+    const hint = getHubLoginHint()
+    const tail = getHubToken()
+      ? (resp.status === 403 ? '当前中枢账号没有技能管理权限' : '中枢登录态已失效，请重新登录')
+      : (hint ? `中枢登录未成功：${hint}` : '浏览器中没有中枢登录态，请重新登录')
+    return { ok: false, error: `读取技能列表被拒（HTTP ${resp.status}）：${tail}` }
   }
   if (!resp.ok) {
     return { ok: false, error: `技能列表接口返回 HTTP ${resp.status}：${text.slice(0, 200)}` }

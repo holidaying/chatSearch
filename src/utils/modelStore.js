@@ -52,6 +52,18 @@ export const ANTHROPIC_VERSION = '2023-06-01'
 /** 预置模板：首次进入自动写入，用户可自行改密钥、删除或新增 */
 export const MODEL_PRESETS = [
   {
+    // 内网千问 token 套餐网关：经 vite/nginx 的 /llm-api 代理转发，baseUrl 必须用相对路径
+    name: '千问网关（内网代理）',
+    provider: 'openai',
+    baseUrl: '/llm-api/compatible-mode/v1',
+    apiKey: '',
+    model: 'qwen-plus',
+    temperature: 0.7,
+    maxTokens: 4096,
+    thinking: false,
+    vision: false
+  },
+  {
     name: 'DeepSeek Chat',
     provider: 'openai',
     baseUrl: 'https://api.deepseek.com/v1',
@@ -202,17 +214,64 @@ export function difyApiBase(cfg) {
   return base
 }
 
+/**
+ * 模型配置条目 → 智能体 runtime（api/dify.js 里 runtimeToCfg 的逆函数）。
+ *
+ * 业务智能体只保存 difyModelId 引用，appKey 的真源始终是「设置大模型」里的这条 Dify
+ * 配置：改一次密钥即可影响所有引用它的智能体，不必在每个智能体里重复填。
+ *
+ * 与本页顶部注释相反的是：模型条目约定「baseUrl 已含 /v1、不自动补全」，但这里产出的
+ * runtime.apiBaseUrl 会被 dify.js 直接拼上 /chat-messages、/workflows/run，
+ * 所以引用别人的条目时必须兜底补齐 /v1。
+ */
+export function runtimeFromModel(cfg) {
+  const provider = String(cfg?.provider || '')
+  const appType = String(cfg?.appType || (provider === 'dify-workflow' ? 'workflow' : 'chat'))
+  let apiBaseUrl = difyApiBase(cfg)
+  if (apiBaseUrl && !/\/v\d+$/i.test(apiBaseUrl)) apiBaseUrl = `${apiBaseUrl}/v1`
+  return {
+    kind: 'dify',
+    appType,
+    apiBaseUrl,
+    apiKey: String(cfg?.apiKey || ''),
+    responseMode: String(cfg?.responseMode || (appType === 'workflow' ? 'blocking' : 'streaming')),
+    inputs: {},
+    declare: [], // 模型配置没有变量声明表，模板变量只从提示词 {{var}} 抽取
+    user: String(cfg?.difyUser || '')
+  }
+}
+
 // ============ 读写 ============
+
+/** 预置播种版本：每次新增预置模板时 +1，触发存量用户增量补入 */
+const PRESET_SEED_VERSION = 2
+/** 本次版本新增的预置名称（只补这些，避免把用户已删除的旧预置加回来） */
+const PRESETS_ADDED_AT_V2 = ['千问网关（内网代理）']
 
 export async function loadModels() {
   const saved = await idbGet(CHAT_KEYS.models)
+  let list
   if (Array.isArray(saved) && saved.length) {
-    return saved.map((m) => normalizeModel(m)).filter(Boolean)
+    list = saved.map((m) => normalizeModel(m)).filter(Boolean)
+  } else {
+    // 首次使用：写入预置模板（不含密钥），并落库以留下稳定 ID
+    list = MODEL_PRESETS.map((p) => normalizeModel({ ...p, builtin: true }))
+    await idbSet(CHAT_KEYS.models, list)
+    await idbSet(CHAT_KEYS.modelsSeed, PRESET_SEED_VERSION)
+    return list
   }
-  // 首次使用：写入预置模板（不含密钥），并落库以留下稳定 ID
-  const seeded = MODEL_PRESETS.map((p) => normalizeModel({ ...p, builtin: true }))
-  await idbSet(CHAT_KEYS.models, seeded)
-  return seeded
+  // 存量用户：按版本增量补入新增预置（按 name 去重，已存在则不重复加）
+  const seededVersion = Number(await idbGet(CHAT_KEYS.modelsSeed)) || 0
+  if (seededVersion < PRESET_SEED_VERSION) {
+    const existing = new Set(list.map((m) => m.name))
+    const toAdd = MODEL_PRESETS.filter((p) => PRESETS_ADDED_AT_V2.includes(p.name) && !existing.has(p.name))
+    if (toAdd.length) {
+      list = [...list, ...toAdd.map((p) => normalizeModel({ ...p, builtin: true }))]
+      await idbSet(CHAT_KEYS.models, list)
+    }
+    await idbSet(CHAT_KEYS.modelsSeed, PRESET_SEED_VERSION)
+  }
+  return list
 }
 
 export async function saveModels(list) {
