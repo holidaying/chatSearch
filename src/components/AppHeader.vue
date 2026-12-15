@@ -22,18 +22,44 @@
       <slot name="brand" />
     </div>
 
-    <!-- 模块菜单：融合查询 / 一人一档（结果页可隐藏，只留主页与结果标签） -->
+    <!-- 模块菜单：聊天助手 / 智能体 / 场景管理（悬停展开子项）/ MCP 服务 -->
     <nav v-if="showModules" class="module-menu" aria-label="模块导航">
-      <button
-        v-for="m in modules"
-        :key="m.id"
-        class="module-btn"
-        :class="{ active: m.id === active }"
-        @click="go(m)"
-      >
-        <span class="module-icon" v-html="m.icon"></span>
-        <span class="module-label">{{ m.label }}</span>
-      </button>
+      <template v-for="m in modules" :key="m.id">
+        <div
+          v-if="m.children"
+          class="module-drop"
+          @mouseenter="openDrop(m.id)"
+          @mouseleave="closeDropSoon"
+        >
+          <button class="module-btn" :class="{ active: isActive(m), on: dropOpen === m.id }" @click="toggleDrop(m.id)">
+            <span class="module-icon" v-html="m.icon"></span>
+            <span class="module-label">{{ m.label }}</span>
+            <svg class="module-caret" :class="{ on: dropOpen === m.id }" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+          <Transition name="dd">
+            <div v-if="dropOpen === m.id" class="module-panel" role="menu">
+              <button
+                v-for="c in m.children"
+                :key="c.id"
+                class="module-sub"
+                :class="{ active: c.id === active }"
+                type="button"
+                role="menuitem"
+                @click="goChild(c)"
+              >
+                <span class="module-icon" v-html="c.icon"></span>
+                <span class="module-label">{{ c.label }}</span>
+              </button>
+            </div>
+          </Transition>
+        </div>
+        <button v-else class="module-btn" :class="{ active: isActive(m) }" @click="go(m)">
+          <span class="module-icon" v-html="m.icon"></span>
+          <span class="module-label">{{ m.label }}</span>
+        </button>
+      </template>
     </nav>
 
     <!-- 页面自定义导航（如查询结果 Tab 栏） -->
@@ -117,8 +143,8 @@ import { useChatStore } from '@/composables/useChatStore'
 import { useToast } from '@/composables/useToast'
 import { hubLogout } from '@/api/hub'
 
-defineProps({
-  active: { type: String, default: 'query' },
+const props = defineProps({
+  active: { type: String, default: 'chat' },
   // 是否展示模块菜单；结果页传 false，仅保留「主页 + 结果标签」
   showModules: { type: Boolean, default: true }
 })
@@ -179,6 +205,8 @@ function onDocClick(e) {
   // 正在编辑接口配置时，点击空白处不收起，避免还没保存就丢失面板
   if (apiOpen.value) return
   if (menuOpen.value && menuRoot.value && !menuRoot.value.contains(e.target)) closeMenu()
+  // 场景管理下拉：点空白处收起
+  if (dropOpen.value && !e.target.closest?.('.module-drop')) dropOpen.value = ''
 }
 
 function onKeydown(e) {
@@ -221,18 +249,6 @@ function flash(msg) {
 
 const modules = [
   {
-    id: 'query',
-    label: '融合查询',
-    path: '/query',
-    icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>'
-  },
-  {
-    id: 'archive',
-    label: '人员轨迹',
-    path: '/archive',
-    icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v16"/><path d="M3 21h18"/><path d="M9 7h6"/><path d="M9 11h6"/></svg>'
-  },
-  {
     id: 'chat',
     label: '聊天助手',
     path: '/chat',
@@ -243,6 +259,32 @@ const modules = [
     label: '智能体',
     path: '/agent',
     icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="7" width="16" height="12" rx="2"/><path d="M12 7V4"/><circle cx="9" cy="12.5" r="1"/><circle cx="15" cy="12.5" r="1"/><path d="M9.5 16h5"/><path d="M2 12v3"/><path d="M22 12v3"/></svg>'
+  },
+  {
+    // 场景管理：鼠标移入展开查询类场景，避免顶层堆太多同级入口
+    id: 'scene',
+    label: '场景管理',
+    icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+    children: [
+      {
+        id: 'query',
+        label: '融合查询',
+        path: '/query',
+        icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>'
+      },
+      {
+        id: 'archive',
+        label: '人员轨迹',
+        path: '/archive',
+        icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21V5a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v16"/><path d="M3 21h18"/><path d="M9 7h6"/><path d="M9 11h6"/></svg>'
+      },
+      {
+        id: 'templates',
+        label: '报告模板',
+        path: '/templates',
+        icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>'
+      }
+    ]
   },
   /* 技能管理模块已屏蔽（需要恢复时取消注释）
   {
@@ -260,8 +302,39 @@ const modules = [
   }
 ]
 
+/* ── 场景管理下拉：鼠标移入展开，移出略延时收起，点击也可切换（触屏 / 键盘） ── */
+const dropOpen = ref('')
+let dropTimer = null
+
+function openDrop(id) {
+  clearTimeout(dropTimer)
+  dropOpen.value = id
+}
+
+function closeDropSoon() {
+  clearTimeout(dropTimer)
+  dropTimer = setTimeout(() => { dropOpen.value = '' }, 160)
+}
+
+function toggleDrop(id) {
+  clearTimeout(dropTimer)
+  dropOpen.value = dropOpen.value === id ? '' : id
+}
+
+/** 父项高亮：当前路由属于它的任一子项 */
+function isActive(m) {
+  if (m.id === props.active) return true
+  return Array.isArray(m.children) && m.children.some((c) => c.id === props.active)
+}
+
+function goChild(c) {
+  dropOpen.value = ''
+  if (router.currentRoute.value.path === c.path) return
+  router.push(c.path)
+}
+
 function go(m) {
-  if (m.id === 'query' && router.currentRoute.value.path === '/query') return
+  if (m.path && router.currentRoute.value.path === m.path) return
   router.push(m.path)
 }
 
@@ -368,6 +441,31 @@ function handleLogout() {
 }
 .module-icon { display: flex; align-items: center; justify-content: center; }
 .module-label { line-height: 1; }
+
+/* ── 场景管理下拉 ───────────────────── */
+.module-drop { position: relative; }
+.module-caret { color: currentColor; opacity: 0.7; transition: transform 0.22s; }
+.module-caret.on { transform: rotate(180deg); }
+.module-panel {
+  position: absolute; top: calc(100% + 10px); left: 0; z-index: 320;
+  min-width: 168px; padding: 6px; border-radius: 12px;
+  background: rgba(8, 14, 26, 0.985); border: 1px solid rgba(0, 212, 255, 0.26);
+  box-shadow: 0 16px 46px rgba(0, 0, 0, 0.62);
+}
+/* 悬停间隙过渡：面板与按钮之间留 10px 也不会误收起 */
+.module-panel::before { content: ''; position: absolute; top: -10px; left: 0; right: 0; height: 10px; }
+.module-sub {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 9px 12px; border-radius: 8px; border: 1px solid transparent;
+  background: transparent; color: var(--text-secondary);
+  font-size: 13.5px; font-weight: 500; font-family: inherit;
+  cursor: pointer; transition: all 0.2s; white-space: nowrap;
+}
+.module-sub:hover { color: var(--primary); background: rgba(0, 212, 255, 0.1); }
+.module-sub.active {
+  color: var(--primary); border-color: rgba(0, 212, 255, 0.45);
+  background: rgba(0, 212, 255, 0.14);
+}
 
 /* ── 用户下拉菜单：配置入口默认隐藏，移入 / 点击后展示 ── */
 .dropdown {

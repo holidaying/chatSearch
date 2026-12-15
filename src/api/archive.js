@@ -1,19 +1,11 @@
 /**
- * 「一人一档」大模型轨迹提取接口层
+ * 「人员轨迹」数据层：Dify 工作流出参 → 标准轨迹记录，以及本地模拟数据
  *
- * 请求约定（POST JSON）：
- *   {
- *     "persons": [ { 姓名, 身份证号, ... } ],
- *     "fields":  ["时间", "地点", "照片", "区域"]
- *   }
- *
- * 响应兼容多种常见结构：
+ * 出参兼容多种常见结构（由 workflowRecords 先摊平）：
  *   - 裸数组
  *   - { data: [...] } / { list: [...] } / { result: [...] } / { records: [...] } / { trajectories: [...] }
  *   - OpenAI 兼容：{ choices: [{ message: { content: "[{...}]" } }] }
  */
-
-export const DEFAULT_API_URL = '/api/v1/archive/extract'
 
 /** 字段别名 → 标准字段 */
 const FIELD_ALIASES = {
@@ -110,58 +102,6 @@ export function normalizeRecords(rawArray, fallbackPerson = '') {
       person: pickField(r, 'person') || fallbackPerson || ''
     }))
     .filter((r) => r.time || r.location || r.photo || r.region)
-}
-
-/**
- * 调用大模型提取接口
- * @returns {Promise<{ ok: boolean, records: Array, raw: any, error?: string, mock?: boolean }>}
- */
-export async function requestExtraction({ apiUrl, persons, fields, signal }) {
-  const url = (apiUrl || DEFAULT_API_URL).trim()
-  if (!url) {
-    return { ok: false, records: [], raw: null, error: 'API 地址为空' }
-  }
-  try {
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        persons,
-        count: persons.length,
-        fields,
-        schema: { time: '时间', location: '地点', photo: '照片', region: '区域' }
-      }),
-      signal
-    })
-
-    if (!resp.ok) {
-      const text = await resp.text().catch(() => '')
-      return {
-        ok: false,
-        records: [],
-        raw: null,
-        error: `接口返回 HTTP ${resp.status}${text ? '：' + text.slice(0, 200) : ''}`
-      }
-    }
-
-    const payload = await resp.json()
-    const arr = extractArray(payload)
-    const records = normalizeRecords(arr)
-    if (!records.length) {
-      return { ok: false, records: [], raw: payload, error: '接口返回成功，但未解析到轨迹记录（请检查返回结构是否为数组）' }
-    }
-    return { ok: true, records, raw: payload }
-  } catch (e) {
-    if (e?.name === 'AbortError') {
-      return { ok: false, records: [], raw: null, error: '请求已取消' }
-    }
-    return {
-      ok: false,
-      records: [],
-      raw: null,
-      error: `接口调用失败：${e?.message || e}（若是跨域问题，请配置后端代理或使用同源地址）`
-    }
-  }
 }
 
 /**

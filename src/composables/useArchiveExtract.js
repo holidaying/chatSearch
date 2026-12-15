@@ -1,52 +1,42 @@
 /**
- * 大模型轨迹提取与结果导出（轨迹页）
+ * 人员轨迹页：批量提取 / 导出 / 大模型研判
  *
- * 门面写法与 useModelStore / useChatStore 一致；状态每次调用新建，随视图生命周期销毁。
- * 依赖注入：roster（名单/缓存门面）、match（API 地址）、records（视图共享的结果 ref，
- * 恢复缓存与主表格渲染均需直接读写）。
+ * 数据来源只有一个 —— Dify 工作流（在「设置大模型」里配置 Dify 工作流类型）。
+ * 名单以 CSV（或 xls/xlsx）原文件上传到 Dify，由工作流的 file 变量接收；
+ * 工作流返回结构化轨迹，这里负责解析、展示、打包 ZIP 与调用大模型做整批研判。
  */
 import { ref, computed } from 'vue'
-import { requestExtraction, mockExtraction, normalizeRecords } from '@/api/archive'
-import { runWorkflow, pollWorkflowTask, workflowRecords } from '@/api/dify'
+import { mockExtraction, normalizeRecords } from '@/api/archive'
+import { runWorkflow, pollWorkflowTask, workflowRecords, uploadDifyFile } from '@/api/dify'
 import { useModelStore, ensureModels } from '@/composables/useModelStore'
+import { callProvider } from '@/api/provider'
 import { exportXlsx, exportCsv } from '@/utils/excel'
+import { buildZip, downloadBlob } from '@/utils/zip'
 import { EXTRACT_FIELDS, EXPORT_COLUMNS } from '@/constants/archive'
 import { useToast } from '@/composables/useToast'
 
-export function useArchiveExtract({ roster, match, records }) {
+export function useArchiveExtract({ roster, match, records, rosterFile }) {
   const { roster: rosterData, detectedKeys, cacheEnabled, saveRecordsCache, resetPhotos } = roster
-  const { apiUrl, difyWorkflowId } = match
+  const { difyWorkflowId, fileVar, extraInputs } = match
   const { show: showToast } = useToast()
-  const { findModel } = useModelStore()
+  const { findModel, modelState } = useModelStore()
 
   const extracting = ref(false)
   const extractProgress = ref(0)
   const processedCount = ref(0)
   const extractError = ref('')
+  /** 工作流返回的原始 outputs，导出 ZIP 时附上，便于追溯 */
+  const rawOutputs = ref(null)
+
+  /* ── 大模型整批研判 ── */
+  const analyzing = ref(false)
+  const analysis = ref('')
+  const analysisError = ref('')
 
   let extractAbort = null
+  let analyzeAbort = null
 
-  // 是否走真实提取：名单就绪 + （可用的 Dify 工作流 或 已配置 API 地址）
-  const useRealApi = computed(() => {
-    if (!rosterData.value.rows.length) return false
-    if (apiUrl.value.trim() !== '') return true
-    const id = String(difyWorkflowId?.value || '')
-    if (!id) return false
-    const m = findModel(id)
-    return !!(m && m.enabled && m.provider === 'dify-workflow' && m.apiKey && m.baseUrl)
-  })
-
-  /** 名单被整体替换时清空旧的提取结果与进度 */
-  function onRosterReplaced() {
-    records.value = []
-    extractError.value = ''
-    extractProgress.value = 0
-  }
-
-  /**
-   * 解析「接口配置」里绑定的 Dify 工作流。
-   * 未绑定 / 已停用 / 缺密钥 / 类型不符 → 返回 null，由调用方回落后端接口。
-   */
+  /** 解析「设置大模型」里绑定的 Dify 工作流；未绑定 / 缺密钥返回 null */
   function resolveDifyWorkflow() {
     const id = String(difyWorkflowId?.value || localStorage.getItem('dify_archive_workflow_id') || '')
     if (!id) return null
@@ -55,57 +45,82 @@ export function useArchiveExtract({ roster, match, records }) {
     return m
   }
 
-  /** 名单 → Dify 工作流入参（persons 以 JSON 文本传递，字段与后端接口保持一致） */
-  function buildExtractInputs(persons) {
-    const rows = persons.map((p) => {
-      const o = {}
-      Object.keys(p).forEach((k) => { if (k !== '__index') o[k] = p[k] })
-      return o
-    })
-    return {
-      count: persons.length,
-      persons: JSON.stringify(rows),
-      fields: EXTRACT_FIELDS.join(','),
-      schema: JSON.stringify({ time: '时间', location: '地点', photo: '照片', region: '区域' })
+  const useRealApi = computed(() => !!rosterData.value.rows.length && !!resolveDifyWorkflow())
+
+  /** 研判用的模型：优先第一个已启用的非 Dify 配置（Dify 那条是业务工作流，不能拿来写报告） */
+  const analyzeModel = computed(() => (modelState.list || []).find((m) => m.enabled !== false && m.provider !== 'dify-workflow' && m.provider !== 'dify-agent') || null)
+
+  function onRosterReplaced() {
+    records.value = []
+    extractError.value = ''
+    extractProgress.value = 0
+    rawOutputs.value = null
+    analysis.value = ''
+    analysisError.value = ''
+  }
+
+  /** 额外 inputs（可选 JSON）：工作流除文件变量外还有固定参数时用 */
+  function parseExtraInputs() {
+    const raw = String(extraInputs?.value || '').trim()
+    if (!raw) return { ok: true, value: {} }
+    try {
+      const v = JSON.parse(raw)
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return { ok: false, error: '附加 inputs 必须是 JSON 对象' }
+      return { ok: true, value: v }
+    } catch (e) {
+      return { ok: false, error: `附加 inputs 不是合法 JSON：${e.message}` }
     }
   }
 
   /**
-   * Dify 工作流提取：async 提交 + 轮询，进度按已完成节点数在 5 → 65 之间线性推进。
-   * @returns {Promise<{ok:boolean, records?:Array, error?:string, aborted?:boolean, source?:string}>}
+   * 走 Dify 工作流提取：先把名单文件上传（file 变量），再运行工作流。
+   * 拿不到文件（例如从缓存恢复的名单）时退化为 persons JSON 传参。
    */
   async function extractByDify(cfg, persons) {
     const signal = extractAbort.signal
     const onProgress = ({ done = 0, total = 0 } = {}) => {
       if (total > 0) extractProgress.value = Math.min(65, 5 + Math.round((done / total) * 60))
     }
-    let r = await runWorkflow({ cfg, inputs: buildExtractInputs(persons), mode: 'async', signal, onProgress })
+
+    const extra = parseExtraInputs()
+    if (!extra.ok) return { ok: false, error: extra.error }
+
+    const inputs = { ...extra.value }
+    const varName = String(fileVar?.value || 'file').trim() || 'file'
+    const file = rosterFile?.value || null
+    if (file) {
+      extractProgress.value = 8
+      const up = await uploadDifyFile({ cfg, file })
+      if (!up.ok) return { ok: false, error: up.error }
+      inputs[varName] = { type: 'document', transfer_method: 'local_file', upload_file_id: up.id }
+    } else {
+      // 没有原始文件（名单来自缓存）时用 JSON 文本兜底，避免整批失败
+      inputs.persons = JSON.stringify(persons.map(({ __index, __name, ...rest }) => rest))
+      inputs.count = persons.length
+      inputs.fields = EXTRACT_FIELDS.join(',')
+    }
+
+    extractProgress.value = 20
+    let r = await runWorkflow({ cfg, inputs, mode: 'async', signal, onProgress })
     if (r.ok && r.async && r.taskId) {
       r = await pollWorkflowTask({ cfg, taskId: r.taskId, signal, onProgress })
     }
-    if (!r.ok) {
-      return { ok: false, aborted: !!r.aborted, error: r.error || 'Dify 工作流执行失败' }
-    }
+    if (!r.ok) return { ok: false, aborted: !!r.aborted, error: r.error || 'Dify 工作流执行失败' }
+
+    rawOutputs.value = r.outputs || null
     const list = normalizeRecords(workflowRecords(r.outputs))
     if (!list.length) {
       return {
         ok: false,
-        error: 'Dify 工作流执行成功，但未解析到轨迹记录（请确认输出变量为 records / data 数组）'
+        error: '工作流执行成功，但没有解析到轨迹记录：请确认工作流输出变量名为 records / data，且是对象数组'
       }
     }
     return { ok: true, records: list, source: `Dify · ${cfg.name || '工作流'}` }
   }
 
-  /**
-   * 提取入口：按钮默认可点击，优先级 Dify 工作流 → 后端接口 → 本地模拟
-   * - 名单未就绪            → 直接灌入模拟轨迹（便于演示/试用）
-   * - 已绑定 Dify 工作流    → 走工作流；失败且配了接口则回落接口
-   * - 接口调用失败          → 展示错误并提供「使用本地模拟数据」降级入口
-   */
   async function runExtract() {
     if (extracting.value) return
 
-    // 未上传名单时，直接用模拟数据填充
     if (!rosterData.value.rows.length) {
       runMockExtract({ silent: false, reason: '未上传名单，已载入模拟轨迹数据' })
       return
@@ -113,10 +128,9 @@ export function useArchiveExtract({ roster, match, records }) {
 
     await ensureModels().catch(() => {})
     const wf = resolveDifyWorkflow()
-
-    // Dify 未绑定且 API 地址为空时，无法调真实接口，同样走模拟数据
-    if (!wf && !apiUrl.value.trim()) {
-      runMockExtract({ silent: false, reason: '未绑定 Dify 工作流且未配置 API 地址，已载入模拟轨迹数据' })
+    if (!wf) {
+      extractError.value = '还没有关联 Dify 工作流：请在右侧选择一条「Dify 工作流」类型的大模型配置后再提取'
+      showToast('请先在右侧关联 Dify 工作流', 'info')
       return
     }
 
@@ -136,40 +150,14 @@ export function useArchiveExtract({ roster, match, records }) {
     })
 
     try {
-      let res = null
-      if (wf) {
-        res = await extractByDify(wf, persons)
-        // 用户主动中断则不再回落，直接按「已取消」处理
-        if (!res.ok && !res.aborted && apiUrl.value.trim()) {
-          showToast(`Dify 工作流未成功（${res.error}），已改走接口提取`, 'info')
-          extractProgress.value = 40
-          res = await requestExtraction({
-            apiUrl: apiUrl.value,
-            persons,
-            fields: EXTRACT_FIELDS,
-            signal: extractAbort.signal
-          })
-        }
-      } else {
-        res = await requestExtraction({
-          apiUrl: apiUrl.value,
-          persons,
-          fields: EXTRACT_FIELDS,
-          signal: extractAbort.signal
-        })
-      }
-
-      // 进度条推进到 70%（真实请求已完成）
-      extractProgress.value = 70
-      await new Promise(r => setTimeout(r, 180))
-
+      const res = await extractByDify(wf, persons)
       if (!res.ok) {
-        extractError.value = res.error
+        extractError.value = res.aborted ? '已取消提取' : res.error
         extractProgress.value = 0
         return
       }
 
-      // 逐条回填人员标识（接口未返回姓名时用名单里的）
+      extractProgress.value = 70
       const nameByIndex = new Map(persons.map((p, i) => [i, p.__name]))
       const enriched = res.records.map((r, i) => ({
         ...r,
@@ -181,7 +169,7 @@ export function useArchiveExtract({ roster, match, records }) {
       processedCount.value = persons.length
       records.value = enriched
       resetPhotos()
-      showToast(`${res.source ? res.source + ' 提取' : '提取'}完成，共 ${enriched.length} 条轨迹记录`, 'success')
+      showToast(`${res.source} 提取完成，共 ${enriched.length} 条轨迹记录`, 'success')
       if (cacheEnabled.value) saveRecordsCache(enriched)
     } catch (e) {
       extractError.value = e?.message || String(e)
@@ -192,12 +180,6 @@ export function useArchiveExtract({ roster, match, records }) {
     }
   }
 
-  /**
-   * 载入本地模拟轨迹
-   * @param {Object} opts
-   * @param {boolean} opts.silent 是否静默（不弹提示）
-   * @param {string} opts.reason 提示原因
-   */
   function runMockExtract(opts = {}) {
     const { silent = false, reason = '' } = opts
     extractError.value = ''
@@ -236,9 +218,122 @@ export function useArchiveExtract({ roster, match, records }) {
     showToast(`已导出 ${rows.length} 条记录（CSV）`, 'success')
   }
 
-  /** 组件卸载时中断进行中的提取请求 */
+  /** CSV 单元格转义 */
+  function cell(v) {
+    const s = v === null || v === undefined ? '' : String(v)
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+
+  function rowsToCsv(rows, columns) {
+    const head = columns.map((c) => cell(c.title)).join(',')
+    const body = rows.map((r) => columns.map((c) => cell(r[c.key])).join(',')).join('\n')
+    return `\uFEFF${head}\n${body}`
+  }
+
+  function safeName(s) {
+    return String(s || '未命名').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60)
+  }
+
+  /**
+   * 批量导出 ZIP：每人一份 CSV + 一份汇总 CSV + 工作流原始输出 JSON
+   * @param {Array} rows 以当前筛选结果为准
+   */
+  function doExportZip(rows) {
+    if (!rows.length) {
+      showToast('没有可导出的记录', 'info')
+      return
+    }
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')
+    const byPerson = new Map()
+    rows.forEach((r) => {
+      const key = String(r.person || '未命名')
+      if (!byPerson.has(key)) byPerson.set(key, [])
+      byPerson.get(key).push(r)
+    })
+
+    const files = []
+    byPerson.forEach((list, person) => {
+      // 文件名带身份证/手机号前缀，避免同名冲突
+      const extra = list[0]?.idCard || list[0]?.phone || ''
+      files.push({
+        name: `人员轨迹/${safeName(person)}${extra ? `_${safeName(extra)}` : ''}.csv`,
+        data: rowsToCsv(list, EXPORT_COLUMNS)
+      })
+    })
+    files.push({ name: '人员轨迹/汇总.csv', data: rowsToCsv(rows, EXPORT_COLUMNS) })
+    if (rawOutputs.value) {
+      files.push({ name: '人员轨迹/工作流原始输出.json', data: JSON.stringify(rawOutputs.value, null, 2) })
+    }
+    files.push({
+      name: '人员轨迹/说明.txt',
+      data: [
+        `导出时间：${new Date().toLocaleString()}`,
+        `人员数：${byPerson.size}`,
+        `轨迹条数：${rows.length}`,
+        '数据来源：Dify 工作流（人员轨迹）',
+        '目录结构：每人一份 CSV + 汇总.csv + 工作流原始输出.json'
+      ].join('\r\n')
+    })
+
+    downloadBlob(buildZip(files), `人员轨迹_${stamp}.zip`)
+    showToast(`已打包 ${byPerson.size} 人 / ${rows.length} 条轨迹`, 'success')
+  }
+
+  /* ── 大模型整批研判 ───────────────────── */
+  async function runAnalyze() {
+    if (analyzing.value) return
+    if (!records.value.length) {
+      showToast('还没有轨迹数据，先提取或载入数据', 'info')
+      return
+    }
+    const cfg = analyzeModel.value
+    if (!cfg) {
+      analysisError.value = '没有可用的大模型：请到「设置大模型」新增一条非 Dify 的模型配置'
+      return
+    }
+
+    analyzing.value = true
+    analysis.value = ''
+    analysisError.value = ''
+    analyzeAbort = new AbortController()
+
+    const compact = records.value.slice(0, 300).map((r) => ({
+      人员: r.person, 时间: r.time, 地点: r.location, 区域: r.region, 照片: r.photo ? '有' : '无'
+    }))
+    try {
+      const res = await callProvider({
+        cfg,
+        messages: [
+          {
+            role: 'system',
+            content: '你是情报研判助手。基于给定的人员轨迹数据输出中文研判：'
+              + '1. 先给整体结论（几人、几条轨迹、时间跨度、活动区域分布）；'
+              + '2. 按人员分组列出关键活动特征（常出现的地点/时段/异常点）；'
+              + '3. 给出需要进一步核查的线索；'
+              + '4. 只依据数据说话，不要编造；不要输出 JSON 或代码块。'
+          },
+          { role: 'user', content: JSON.stringify(compact) }
+        ],
+        stream: true,
+        signal: analyzeAbort.signal,
+        onDelta: (_c, full) => { analysis.value = full }
+      })
+      if (!res.ok) analysisError.value = res.error || '大模型调用失败'
+    } catch (e) {
+      analysisError.value = e?.message || String(e)
+    } finally {
+      analyzing.value = false
+      analyzeAbort = null
+    }
+  }
+
+  function stopAnalyze() {
+    if (analyzeAbort) analyzeAbort.abort()
+  }
+
   function abort() {
     if (extractAbort) extractAbort.abort()
+    if (analyzeAbort) analyzeAbort.abort()
   }
 
   return {
@@ -252,6 +347,13 @@ export function useArchiveExtract({ roster, match, records }) {
     runMockExtract,
     doExportXlsx,
     doExportCsv,
+    doExportZip,
+    analyzing,
+    analysis,
+    analysisError,
+    analyzeModel,
+    runAnalyze,
+    stopAnalyze,
     abort
   }
 }

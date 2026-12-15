@@ -18,7 +18,7 @@
         </svg>
       </div>
       <div class="dz-title">拖拽文件到此处，或<span class="dz-link">点击选择</span></div>
-      <div class="dz-desc">支持 .xls / .xlsx 格式的人员名单批量信息</div>
+      <div class="dz-desc">支持 .csv / .xls / .xlsx 格式的人员名单批量信息</div>
     </template>
     <template v-else>
       <div class="dz-icon ok">

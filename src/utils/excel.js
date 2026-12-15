@@ -4,15 +4,15 @@
  */
 import * as XLSX from 'xlsx'
 
-export const ACCEPTED_EXT = ['xls', 'xlsx']
-export const ACCEPT_ATTR = '.xls,.xlsx'
+export const ACCEPTED_EXT = ['csv', 'xls', 'xlsx']
+export const ACCEPT_ATTR = '.csv,.xls,.xlsx'
 
 /** 校验文件扩展名 */
 export function checkExtension(file) {
   const name = (file?.name || '').toLowerCase()
   const ext = name.split('.').pop()
   if (!ACCEPTED_EXT.includes(ext)) {
-    return { ok: false, ext, msg: `仅支持 xls、xlsx 格式，当前文件为 .${ext || '未知'}` }
+    return { ok: false, ext, msg: `仅支持 csv、xls、xlsx 格式，当前文件为 .${ext || '未知'}` }
   }
   return { ok: true, ext }
 }
@@ -30,6 +30,11 @@ function readArrayBuffer(file) {
 /** 把工作表二维数组转成对象数组（以首行为表头） */
 function sheetToObjects(ws) {
   const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', blankrows: false })
+  return matrixToObjects(matrix)
+}
+
+/** 二维数组（CSV 解析结果 / Excel 单元格矩阵）→ { headers, rows, matrix } */
+function matrixToObjects(matrix) {
   if (!matrix.length) return { headers: [], rows: [], matrix: [] }
 
   // 找到第一行非空行作为表头
@@ -60,10 +65,47 @@ function sheetToObjects(ws) {
 }
 
 /**
+ * CSV 文本 → 二维数组（支持引号包裹、双引号转义、CRLF、BOM）
+ * 之所以自己写：xlsx 依赖虽能读 CSV，但对「带引号的逗号」与编码判断容易出错，
+ * 而名单文件通常是其它系统导出的 CSV。
+ */
+export function parseCsvText(text) {
+  const src = String(text || '').replace(/^\uFEFF/, '')
+  const rows = []
+  let row = []
+  let cell = ''
+  let quoted = false
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i]
+    if (quoted) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') { cell += '"'; i += 1 } else quoted = false
+      } else cell += ch
+      continue
+    }
+    if (ch === '"') { quoted = true; continue }
+    if (ch === ',') { row.push(cell); cell = ''; continue }
+    if (ch === '\r') continue
+    if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; continue }
+    cell += ch
+  }
+  if (cell !== '' || row.length) { row.push(cell); rows.push(row) }
+  return rows
+}
+
+/**
  * 解析人员名单文件
  * @returns {Promise<{ headers: string[], rows: object[], sheetNames: string[], fileName: string, size: number }>}
  */
 export async function parseRosterFile(file) {
+  // CSV 走自己的解析：名单多为其它系统导出的纯文本，编码与引号规则比 Excel 简单
+  if (/\.csv$/i.test(file.name || '')) {
+    const text = await file.text()
+    const { headers, rows } = matrixToObjects(parseCsvText(text))
+    if (!rows.length) throw new Error('CSV 中未解析到数据行（请确认首行为表头）')
+    return { headers, rows, sheetNames: ['CSV'], fileName: file.name, size: file.size }
+  }
+
   const buf = await readArrayBuffer(file)
   const wb = XLSX.read(buf, { type: 'array', cellDates: true })
   const sheetNames = wb.SheetNames || []

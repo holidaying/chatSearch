@@ -388,8 +388,48 @@ export async function runChat({ cfg, query, inputs = {}, conversationId = '', us
 }
 
 // ============ 工作流 /workflows/run ============
+/**
+ * 上传文件到 Dify（工作流的 file 变量用它引用）
+ * POST {base}/files/upload  multipart/form-data: file + user
+ * 返回 { ok, id, name, size, error }
+ */
+export async function uploadDifyFile({ cfg, file, user }) {
+  const provider = cfg?.provider || 'dify-workflow'
+  if (!cfg?.baseUrl || !cfg?.apiKey) {
+    return { ok: false, error: 'Dify 配置缺少地址或密钥' }
+  }
+  if (!file) return { ok: false, error: '没有可上传的文件' }
+  const url = `${String(cfg.baseUrl).replace(/\/+$/, '')}/files/upload`
+  const form = new FormData()
+  form.append('file', file, file.name || 'roster.csv')
+  form.append('user', user || cfg.difyUser || difyUser())
+
+  try {
+    const resp = await withTimeout(fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cfg.apiKey}` },
+      body: form
+    }), MCP_TIMEOUT * 2)
+    const body = await resp.json().catch(() => null)
+    if (!resp.ok) {
+      return { ok: false, error: `文件上传失败 HTTP ${resp.status}${body?.message ? `：${body.message}` : ''}`, url }
+    }
+    const id = String(body?.id || '')
+    if (!id) return { ok: false, error: '文件上传成功但未返回文件 ID', url }
+    return {
+      ok: true,
+      id,
+      name: String(body?.name || file.name || ''),
+      size: Number(body?.size) || file.size || 0,
+      url
+    }
+  } catch (e) {
+    return { ok: false, error: e?.message || String(e), url }
+  }
+}
 
 /**
+ * 运行工作流
  * @param {{cfg:Object, inputs?:Object, mode?:'blocking'|'streaming'|'async', user?:string,
  *          signal?:AbortSignal, onEvent?:Function, onProgress?:Function}} params
  */

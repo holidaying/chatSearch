@@ -56,6 +56,7 @@ import { callTool } from '@/api/mcp'
 import { useMcpStore } from './useMcpStore'
 import { isDifyProvider } from '@/utils/modelStore'
 import { bindOf, ensureBindsLoaded, postProcessOf } from '@/utils/hubBindStore'
+import { ensureTemplatesLoaded, templateForAgent } from '@/utils/reportTemplateStore'
 import { getHubToken, hubLogin } from '@/api/hub'
 import { callDifyAgent, difyUserForAgent, setDifyAccessTokenProvider, fetchAppInputForm, runtimeToCfg, DIFY_CHAT_INPUTS } from '@/api/dify'
 import { useModelStore } from './useModelStore'
@@ -411,7 +412,7 @@ export function initChat() {
     state.loading = true
     state.error = ''
     try {
-      const [settings] = await Promise.all([loadSettings(), ensureModels(), ensureLocalAgents(), ensureBindsLoaded()])
+      const [settings] = await Promise.all([loadSettings(), ensureModels(), ensureLocalAgents(), ensureBindsLoaded(), ensureTemplatesLoaded()])
       state.settings = settings
       let sessions = await idbLoadSessions()
       // 首次进入本地模式：灌入演示会话，便于直接观察「按时间分组」效果
@@ -808,13 +809,30 @@ function buildDifyInputs(session, content, isWorkflow = false) {
 }
 
 /**
+ * 该智能体当前生效的「结果整理」规则。
+ * 优先级：智能体自己的绑定配置（含自定义规则）> 场景管理「报告模板」里关联的模板。
+ * 返回 { enabled, modelId, prompt } 或 null。
+ */
+function resolveSummaryRule(agentId) {
+  const own = postProcessOf(agentId)
+  if (own && own.enabled) return own
+  const tpl = templateForAgent(agentId)
+  if (tpl) return { enabled: true, modelId: tpl.modelId || '', prompt: tpl.prompt }
+  return null
+}
+
+/**
  * 工作流「结果整理」：把 Dify 返回的原始内容交给指定模型按规则重写成可读结论。
  * 整理失败（没选模型、模型报错、被中止）时返回空串，调用方回落原始内容，绝不吞结果。
  */
 async function summarizeDifyOutput({ post, raw, draft, signal }) {
-  if (!post || !post.enabled) return ''
-  const cfg = (modelState.list || []).find((m) => String(m.id) === String(post.modelId))
-  if (!cfg) return ''
+  if (!post || !post.enabled) return { ok: false, reason: '未启用结果整理' }
+  // 模板可能不指定模型：回落到第一个可用的非 Dify 模型（Dify 配置本身是业务智能体，不能拿来整理）
+  const pick = post.modelId
+    ? modelState.list.find((m) => String(m.id) === String(post.modelId))
+    : (modelState.list || []).find((m) => m.enabled !== false && !isDifyProvider(m.provider))
+  if (!pick) return { ok: false, reason: post.modelId ? '指定的整理模型已被删除' : '没有可用的整理模型（请到「设置大模型」配置一条非 Dify 的模型）' }
+  const cfg = pick
   const res = await callProvider({
     cfg,
     messages: [
@@ -825,7 +843,10 @@ async function summarizeDifyOutput({ post, raw, draft, signal }) {
     signal,
     onDelta: (_chunk, full) => { draft.content = full }
   })
-  return res.ok ? String(res.content || '') : ''
+  if (!res.ok) return { ok: false, reason: res.error || `${cfg.name} 调用失败` }
+  const text = String(res.content || '')
+  if (!text.trim()) return { ok: false, reason: `${cfg.name} 返回空内容` }
+  return { ok: true, text }
 }
 
 /**
@@ -1055,18 +1076,21 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
     } else if (difyAgent) {
       // 中枢指定的 Dify 智能体 / 工作流：提示词、模型与上下文均在 Dify 应用侧维护，
       // 失败时直接呈现错误气泡，绝不回落演示数据（否则现场会把演示内容当成真实结论）。
+      // 业务智能体按「单轮」调用：不把本会话的 conversation_id 传给 Dify，
+      // 否则 Dify 侧会带着前几轮历史继续生成，输出和在「调试与预览」里单条试的结果不一致。
+      const singleTurn = activeAgent.value?.source === 'hub'
       const res = await callDifyAgent({
         runtime: difyAgent,
         query: content || '请分析以下图片',
         inputs: buildDifyInputs(session, content, difyWorkflow),
         // 工作流协议没有 conversation_id，传了也不会生效，明确不给
-        conversationId: difyWorkflow ? '' : (session?.difyConversationId || ''),
+        conversationId: difyWorkflow || singleTurn ? '' : (session?.difyConversationId || ''),
         // user 位带上「智能体 + 登录账号」，让同一 Dify 应用在不同智能体/用户下隔离会话
         user: difyUserForAgent(activeAgent.value),
         signal, onDelta, onReasoning
       })
-      // 多轮依赖 conversation_id，首轮返回后写回会话头，后续追问自动续接
-      if (res.conversationId && session && session.difyConversationId !== res.conversationId) {
+      // 多轮依赖 conversation_id，首轮返回后写回会话头，后续追问自动续接（单轮智能体不记）
+      if (!singleTurn && res.conversationId && session && session.difyConversationId !== res.conversationId) {
         session.difyConversationId = res.conversationId
       }
       if (res.aborted) draft.status = 'aborted'
@@ -1086,13 +1110,15 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
         if (!draft.content && res.content) draft.content = res.content
         if (!draft.reasoning && res.reasoning) draft.reasoning = res.reasoning
         if (res.images?.length) draft.images = res.images
-        // 结果整理：工作流常返回原始 JSON，交给指定模型按规则重写后再显示
-        const post = postProcessOf(activeAgent.value?.id)
-        if (post && post.enabled && res.content) {
+        // 结果整理：工作流常返回原始 JSON，交给指定模型按规则重写后再显示。
+        // 规则优先级：智能体自己的「结果整理」> 场景管理里关联的报告模板
+        const post = resolveSummaryRule(activeAgent.value?.id)
+        if (post && res.content) {
           const rawText = String(res.content)
           draft.content = '正在按规则整理结果…'
-          const summary = await summarizeDifyOutput({ post, raw: rawText, draft, signal })
-          draft.content = summary || rawText
+          const r = await summarizeDifyOutput({ post, raw: rawText, draft, signal })
+          // 整理没生效时把原因明写在正文里，避免「明明配了模板却像没整理」
+          draft.content = r.ok ? r.text : `${rawText}\n\n---\n（结果整理未生效：${r.reason}）`
         }
       }
     } else if (cfg && !cfg.apiKey) {

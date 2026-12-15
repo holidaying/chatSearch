@@ -29,6 +29,8 @@ export const CHAT_KEYS = {
    * 中枢下发的是公共定义，本地只补「这条业务智能体走哪个 Dify 应用」，不回写中枢。
    */
   hubBinds: 'chat:hubBinds',
+  /** 场景管理的「报告模板」，见 utils/reportTemplateStore.js */
+  reportTemplates: 'chat:reportTemplates',
   msgs: (sessionId) => `chat:msgs:${sessionId}`
 }
 

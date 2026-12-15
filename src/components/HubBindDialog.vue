@@ -83,6 +83,10 @@
         <!-- 结果整理：工作流返回的原始 JSON 交给一个模型按规则重写后再显示 -->
         <div class="hb-sep"></div>
         <h4 class="hb-h4">结果整理</h4>
+        <p v-if="linkedTemplate" class="hb-tpl">
+          场景管理「报告模板」已关联：<b>{{ linkedTemplate.name }}</b>
+          <button class="hb-tpl-btn" type="button" @click="applyTemplateRule">套用它的规则</button>
+        </p>
         <label class="hb-radio">
           <input v-model="post.enabled" type="checkbox" /> 把返回结果交给模型按规则总结后再显示
         </label>
@@ -120,10 +124,11 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { APP_TYPES } from '@/api/agent'
 import { PROVIDERS, isDifyProvider } from '@/utils/modelStore'
 import { DEFAULT_SUMMARY_PROMPT, bindOf, removeBind, setBind } from '@/utils/hubBindStore'
+import { ensureTemplatesLoaded, templateForAgent } from '@/utils/reportTemplateStore'
 import { state as modelState } from '@/composables/useModelStore'
 
 const props = defineProps({
@@ -149,6 +154,25 @@ const testing = ref(false)
 
 /** 可选的整理模型：任何能对话的配置都行（不只 Dify） */
 const allModels = computed(() => (modelState.list || []).map((m) => ({ ...m, id: String(m.id) })))
+
+/** 场景管理里关联到该智能体的报告模板（未单独配置整理规则时由它生效） */
+const linkedTemplate = computed(() => templateForAgent(props.agent?.id))
+
+/** 勾选「结果整理」时，若已关联模板则把模板规则/模型带进来，省得重复手写 */
+watch(() => post.enabled, (on) => {
+  if (!on || !linkedTemplate.value) return
+  if (!post.prompt) post.prompt = linkedTemplate.value.prompt || ''
+  if (!post.modelId) post.modelId = linkedTemplate.value.modelId || ''
+})
+
+function applyTemplateRule() {
+  if (!linkedTemplate.value) return
+  post.enabled = true
+  post.prompt = linkedTemplate.value.prompt || DEFAULT_SUMMARY_PROMPT
+  post.modelId = linkedTemplate.value.modelId || ''
+}
+
+onMounted(() => { ensureTemplatesLoaded() })
 
 /** 中枢是否已内联下发 dify runtime，用于提示与「不启用」时的回落目标 */
 const hubInline = computed(() => (props.agent?.runtime?.kind === 'dify' ? props.agent.runtime : null))
@@ -403,6 +427,18 @@ function switchToInline() {
 .hb-sep { height: 1px; margin: 4px 0 2px; background: rgba(0, 212, 255, 0.16); }
 .hb-h4 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-primary); }
 .hb-ta { resize: vertical; min-height: 96px; line-height: 1.6; font-family: inherit; }
+.hb-tpl {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0;
+  padding: 7px 10px; border-radius: 8px; font-size: 11.8px; color: var(--text-muted);
+  background: rgba(0, 212, 255, 0.06); border: 1px solid rgba(0, 212, 255, 0.18);
+}
+.hb-tpl b { color: var(--primary); font-weight: 600; }
+.hb-tpl-btn {
+  height: 22px; padding: 0 10px; border-radius: 6px; cursor: pointer; font-family: inherit;
+  font-size: 11px; color: var(--primary);
+  background: rgba(0, 212, 255, 0.12); border: 1px solid rgba(0, 212, 255, 0.35);
+}
+.hb-tpl-btn:hover { background: rgba(0, 212, 255, 0.24); }
 .hb-note { background: rgba(0, 212, 255, 0.08); border: 1px solid rgba(0, 212, 255, 0.2); border-radius: 7px; padding: 8px 10px; }
 .hb-warn { margin: 0; font-size: 11.8px; color: var(--accent); line-height: 1.6; }
 .hb-result { margin: 0; font-size: 12px; line-height: 1.6; border-radius: 7px; padding: 8px 10px; }

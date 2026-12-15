@@ -24,7 +24,7 @@
             <span class="panel-count">{{ roster.rows.length ? roster.rows.length + ' 条' : '未上传' }}</span>
           </div>
           <div class="header-right">
-            <span class="upload-tip">人员名单的批量信息，支持 xls、xlsx</span>
+            <span class="upload-tip">人员名单批量信息，支持 csv、xls、xlsx</span>
           </div>
         </div>
 
@@ -33,16 +33,14 @@
             :file-name="roster.fileName"
             :row-count="roster.rows.length"
             :size="roster.size"
-            @file="handleFile"
+            @file="onRosterFile"
           />
           <div class="config-side">
-            <ApiConfigPanel
-              v-model="apiUrl"
-              v-model:dify-workflow-id="difyWorkflowId"
-              :api-error="apiError"
-              :api-ok="apiOk"
-              :testing="testing"
-              @test="testApi"
+            <DifyWorkflowPanel
+              v-model="difyWorkflowId"
+              v-model:file-var="fileVar"
+              v-model:extra-inputs="extraInputs"
+              v-model:template-cols="templateCols"
             />
             <CacheConfigPanel
               v-model="cacheEnabled"
@@ -82,8 +80,8 @@
             <span v-if="records.length" class="panel-count">{{ records.length }} 条轨迹</span>
           </div>
           <div class="header-right">
-            <!-- 有名单且配置了 API 才走真实提取，否则载入模拟数据 -->
-            <span v-if="!useRealApi" class="extract-hint">当前将载入模拟数据</span>
+            <!-- 有关联工作流才走真实提取，否则给出明确提示 -->
+            <span v-if="!useRealApi" class="extract-hint">未关联 Dify 工作流</span>
             <button class="extract-btn" :disabled="extracting" @click="runExtract">
               <span v-if="!extracting" class="flex-center">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -137,10 +135,30 @@
               :total="records.length"
               @export-xlsx="doExportXlsx(filteredRecords)"
               @export-csv="doExportCsv(filteredRecords)"
+              @export-zip="doExportZip(filteredRecords)"
             />
 
             <!-- 表格 -->
             <TracksTable :rows="filteredRecords" :photo-state="photoState" @open="openPhoto" @mark="markPhoto" />
+
+            <!-- 大模型整批研判 -->
+            <section class="analysis">
+              <header class="an-head">
+                <h3 class="an-title">大模型研判</h3>
+                <span v-if="analyzeModel" class="an-model">{{ analyzeModel.name }}</span>
+                <span v-else class="an-model bad">未配置可用大模型</span>
+                <span class="an-gap"></span>
+                <button v-if="analyzing" class="an-btn" type="button" @click="stopAnalyze">停止</button>
+                <button v-else class="an-btn primary" type="button" :disabled="!records.length" @click="runAnalyze">
+                  整批研判
+                </button>
+              </header>
+              <p v-if="analysisError" class="an-err">{{ analysisError }}</p>
+              <pre v-if="analysis" class="an-body">{{ analysis }}</pre>
+              <p v-else-if="!analysisError" class="an-empty">
+                基于当前 {{ records.length }} 条轨迹，输出整体结论、人员活动特征与待核查线索
+              </p>
+            </section>
           </div>
         </div>
       </section>
@@ -183,7 +201,7 @@ import { useArchiveRoster } from '@/composables/useArchiveRoster'
 import { useMatchTest } from '@/composables/useMatchTest'
 import { useArchiveExtract } from '@/composables/useArchiveExtract'
 import RosterDropZone from '@/components/archive/RosterDropZone.vue'
-import ApiConfigPanel from '@/components/archive/ApiConfigPanel.vue'
+import DifyWorkflowPanel from '@/components/archive/DifyWorkflowPanel.vue'
 import CacheConfigPanel from '@/components/archive/CacheConfigPanel.vue'
 import RosterPreview from '@/components/archive/RosterPreview.vue'
 import ExtractStates from '@/components/archive/ExtractStates.vue'
@@ -192,6 +210,8 @@ import TracksTable from '@/components/archive/TracksTable.vue'
 
 // 提取结果由名单与提取流程共享：名单负责缓存恢复 / 清空，提取负责写入
 const records = ref([])
+/** 名单原始文件：CSV 模式要把它原样上传给 Dify 工作流 */
+const rosterFile = ref(null)
 
 const rosterStore = useArchiveRoster({
   records,
@@ -199,18 +219,25 @@ const rosterStore = useArchiveRoster({
   onRosterReplaced: () => extractStore.onRosterReplaced()
 })
 const matchStore = useMatchTest()
-const extractStore = useArchiveExtract({ roster: rosterStore, match: matchStore, records })
+const extractStore = useArchiveExtract({ roster: rosterStore, match: matchStore, records, rosterFile })
 
 const {
   parseError, roster, detectedKeys, cacheEnabled, cacheInfo,
   handleFile, restoreCache, clearCache, markPhoto, photoState,
   startPhotoWatchdog, stopPhotoWatchdog
 } = rosterStore
-const { apiUrl, difyWorkflowId, apiError, apiOk, testing, testApi } = matchStore
+const { difyWorkflowId, fileVar, extraInputs, templateCols } = matchStore
 const {
   extracting, extractProgress, processedCount, extractError, useRealApi,
-  runExtract, runMockExtract, doExportXlsx, doExportCsv, abort
+  runExtract, runMockExtract, doExportXlsx, doExportCsv, doExportZip,
+  analyzing, analysis, analysisError, analyzeModel, runAnalyze, stopAnalyze, abort
 } = extractStore
+
+/** 上传入口：留存原始文件供 Dify 上传，其余交给名单解析 */
+function onRosterFile(file) {
+  rosterFile.value = file || null
+  handleFile(file)
+}
 
 const filterRegion = ref('')
 const filterPerson = ref('')
@@ -231,8 +258,8 @@ const emptyTitle = computed(() =>
 )
 const emptyDesc = computed(() =>
   roster.value.rows.length
-    ? `名单已就绪（${roster.value.rows.length} 条），点击右上角「开始提取轨迹」，由大模型提取时间、地点、照片、区域`
-    : '可直接点击右上角「载入模拟轨迹」体验完整效果；上传 xls / xlsx 人员名单后，将改为调用大模型接口真实提取'
+    ? `名单已就绪（${roster.value.rows.length} 条），点击右上角「开始提取轨迹」，由关联的 Dify 工作流批量解析轨迹`
+    : '可直接点击右上角「载入模拟轨迹」体验完整效果；上传 CSV / XLS / XLSX 名单并关联 Dify 工作流后，将走真实提取'
 )
 
 const regionOptions = computed(() => [...new Set(records.value.map(r => r.region).filter(Boolean))].sort())
@@ -369,6 +396,31 @@ onUnmounted(() => {
 
 /* ── 轨迹列表 ─────────────────────────── */
 .tracks-wrap { display: flex; flex-direction: column; gap: 14px; }
+
+/* ── 大模型研判 ───────────────────────── */
+.analysis {
+  margin-top: 6px; padding: 14px; border-radius: 12px;
+  background: rgba(0, 212, 255, 0.04); border: 1px solid rgba(0, 212, 255, 0.18);
+}
+.an-head { display: flex; align-items: center; gap: 10px; }
+.an-title { margin: 0; font-size: 13.5px; font-weight: 700; color: var(--primary); }
+.an-model { font-size: 11.5px; color: var(--text-muted); }
+.an-model.bad { color: #FFA502; }
+.an-gap { flex: 1; }
+.an-btn {
+  height: 28px; padding: 0 14px; border-radius: 8px; cursor: pointer; font-family: inherit; font-size: 12px;
+  color: var(--text-secondary); background: transparent; border: 1px solid rgba(255, 255, 255, 0.16);
+}
+.an-btn:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.45); background: rgba(0, 212, 255, 0.1); }
+.an-btn.primary { color: var(--primary); background: rgba(0, 212, 255, 0.14); border-color: rgba(0, 212, 255, 0.4); }
+.an-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.an-body {
+  margin: 12px 0 0; padding: 12px 14px; border-radius: 10px; max-height: 420px; overflow: auto;
+  background: rgba(0, 0, 0, 0.32); border: 1px solid rgba(255, 255, 255, 0.06);
+  font-family: inherit; font-size: 13px; line-height: 1.75; color: var(--text-primary); white-space: pre-wrap;
+}
+.an-empty { margin: 10px 0 0; font-size: 12px; color: var(--text-muted); }
+.an-err { margin: 10px 0 0; font-size: 12px; color: #FF4757; }
 
 /* ── 灯箱 ─────────────────────────────── */
 .lightbox {

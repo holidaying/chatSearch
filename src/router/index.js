@@ -45,6 +45,13 @@ const routes = [
   },
   */
   {
+    // 报告模板：场景管理下的整理规则模板，可关联业务智能体
+    path: '/templates',
+    name: 'Templates',
+    component: () => import('@/views/ReportTemplateView.vue'),
+    meta: { title: '报告模板' }
+  },
+  {
     // MCP 服务：配置增删改查 + 工具清单 / 注册文件拉取
     path: '/mcp',
     name: 'MCP',
@@ -53,7 +60,7 @@ const routes = [
   },
   {
     path: '/',
-    redirect: '/query'
+    redirect: '/chat'
   }]
 
 const router = createRouter({
