@@ -9,21 +9,58 @@
  *   4. mock 作为独立导出的显式降级实现
  *
  * ── 后端就绪后的接口契约（REST）──────────────────────────────
- *  GET    /api/v1/chat/sessions                     → { sessions: Session[] }
- *  POST   /api/v1/chat/sessions                     → { session: Session }
- *  PATCH  /api/v1/chat/sessions/:id                 → { session: Session }
- *  DELETE /api/v1/chat/sessions/:id                 → { ok: true }
- *  GET    /api/v1/chat/sessions/:id/messages        → { messages: Message[], hasMore }
+ *  GET    /agent-api/chat/sessions                     → { sessions: Session[] }
+ *  POST   /agent-api/chat/sessions                     → { session: Session }
+ *  PATCH  /agent-api/chat/sessions/:id                 → { session: Session }
+ *  DELETE /agent-api/chat/sessions/:id                 → { ok: true }
+ *  GET    /agent-api/chat/sessions/:id/messages        → { messages: Message[], hasMore }
  *             ?page=1&pageSize=50&before=<ts>
- *  POST   /api/v1/chat/sessions/:id/messages        → { messages: Message[] }
- *  POST   /api/v1/chat/completions                  → OpenAI 兼容
+ *  POST   /agent-api/chat/sessions/:id/messages        → { messages: Message[] }
+ *  POST   /agent-api/chat/sessions/import              → { imported: { sessions, messages } }
+ *             本地 IndexedDB → 远程一次性迁移，幂等
+ *  POST   /agent-api/chat/completions                  → OpenAI 兼容
  *             body: { session_id, messages, model, thinking, stream }
  *             stream=false → { choices:[{ message:{ role, content, reasoning_content } }] }
  *             stream=true  → SSE，帧内 choices[0].delta.{ content | reasoning_content }
  * ──────────────────────────────────────────────────────────
  */
 
-export const DEFAULT_CHAT_API_URL = '/api/v1/chat'
+export const DEFAULT_CHAT_API_URL = '/agent-api/chat'
+export const DEFAULT_API_ROOT = '/agent-api'
+
+/** agent-server 鉴权头：复用 dashboard 登录写入的 Admin-Token（与 agent.js 的 hubAuthHeaders 同一口径） */
+export function authHeaders() {
+  let token = ''
+  try { token = localStorage.getItem('Admin-Token') || '' } catch (e) { token = '' }
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+// ============ 模型配置（按用户落盘，IndexedDB 仅作回落缓存）============
+
+/** GET /model-configs → { ok, configs } */
+export async function requestGetModelConfigs({ signal } = {}) {
+  const res = await requestRaw(`${DEFAULT_API_ROOT}/model-configs`, { method: 'GET', signal }, '模型配置')
+  if (!res.ok) return res
+  const raw = res.raw || {}
+  return { ok: true, configs: Array.isArray(raw.configs) ? raw.configs : [], raw }
+}
+
+/** PUT /model-configs（全量覆盖）→ { ok, count } */
+export async function requestSaveModelConfigs({ configs, signal } = {}) {
+  const resp = await fetch(`${DEFAULT_API_ROOT}/model-configs`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ configs: Array.isArray(configs) ? configs : [] }),
+    signal
+  })
+  const text = await resp.text()
+  let payload = null
+  try { payload = text ? JSON.parse(text) : null } catch (e) { payload = null }
+  if (!resp.ok) {
+    return { ok: false, error: `模型配置保存返回 HTTP ${resp.status}：${String(text || '').slice(0, 200)}`, raw: payload }
+  }
+  return { ok: true, raw: payload }
+}
 
 /** 拼接接口地址：允许调用方传入完整 URL 或相对路径 */
 function apiUrl(base, path) {
@@ -45,7 +82,7 @@ async function postJson(url, body, signal) {
   try {
     const resp = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
       body: JSON.stringify(body),
       signal
     })
@@ -68,7 +105,10 @@ async function postJson(url, body, signal) {
 
 async function requestRaw(url, options, label) {
   try {
-    const resp = await fetch(url, options)
+    const resp = await fetch(url, {
+      ...options,
+      headers: { ...authHeaders(), ...(options.headers || {}) }
+    })
     const text = await resp.text()
     let payload = null
     try { payload = text ? JSON.parse(text) : null } catch (e) { payload = null }
@@ -212,6 +252,18 @@ export async function requestDeleteSession({ apiUrl: base, sessionId, signal } =
   return { ok: true, raw: res.raw }
 }
 
+/**
+ * POST /sessions/import  本地 IndexedDB 数据一次性迁移（幂等，按原 ID 去重）
+ * body: { sessions: [ { ...Session, messages: Message[] } ] } → { imported: { sessions, messages } }
+ */
+export async function requestImportSessions({ apiUrl: base, sessions, signal } = {}) {
+  const res = await postJson(apiUrl(base, '/sessions/import'), { sessions: Array.isArray(sessions) ? sessions : [] }, signal)
+  if (!res.ok) return res
+  const raw = res.raw || {}
+  const imported = raw.imported && typeof raw.imported === 'object' ? raw.imported : { sessions: 0, messages: 0 }
+  return { ok: true, imported, raw }
+}
+
 // ============ 消息 ============
 
 /** GET /sessions/:id/messages?page&pageSize&before */
@@ -232,14 +284,35 @@ export async function requestListMessages({ apiUrl: base, sessionId, page = 1, p
   }
 }
 
-/** POST /sessions/:id/messages  body: { messages: Message[] } */
-export async function requestSaveMessages({ apiUrl: base, sessionId, messages, signal } = {}) {
+/**
+ * POST /sessions/:id/messages  body: { messages, session? }
+ * 会话不存在时后端按 session 元信息自动占位创建（会话默认落后端的兜底路径）。
+ */
+export async function requestSaveMessages({ apiUrl: base, sessionId, messages, session, signal } = {}) {
   if (!sessionId) return { ok: false, error: '缺少会话 ID', raw: null }
   const body = (Array.isArray(messages) ? messages : []).map((m) => ({
-    role: m.role, content: m.content, reasoning_content: m.reasoning,
-    images: m.images, created_at: m.createdAt, status: m.status
+    role: m.role,
+    content: m.content,
+    reasoning_content: m.reasoning,
+    images: m.images,
+    created_at: m.createdAt,
+    duration_ms: m.durationMs,
+    status: m.status,
+    model: m.model,
+    error: m.error,
+    tool: m.tool,
+    tool_calls: m.toolCalls
   }))
-  const res = await postJson(apiUrl(base, `/sessions/${encodeURIComponent(sessionId)}/messages`), { messages: body }, signal)
+  const payload = { messages: body }
+  if (session) {
+    payload.session = {
+      title: session.title || '',
+      agentId: session.agentId ?? null,
+      model: session.model || '',
+      createdAt: session.createdAt
+    }
+  }
+  const res = await postJson(apiUrl(base, `/sessions/${encodeURIComponent(sessionId)}/messages`), payload, signal)
   if (!res.ok) return res
   return { ok: true, messages: normalizeMessages(res.raw), raw: res.raw }
 }
@@ -500,7 +573,7 @@ export function mockChatReply({ thinking = true, question = '' } = {}) {
 
 \`\`\`js
 const res = await requestChatCompletion({
-  apiUrl: '/api/v1/chat',
+  apiUrl: '/agent-api/chat',
   messages,
   thinking: true,
   signal: controller.signal

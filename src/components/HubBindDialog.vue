@@ -384,12 +384,12 @@ function switchToInline() {
 <style scoped>
 .hb-mask {
   position: fixed; inset: 0; z-index: 60;
-  background: rgba(4, 8, 18, 0.66); backdrop-filter: blur(3px);
+  background: var(--overlay-bg); backdrop-filter: blur(3px);
   display: flex; align-items: center; justify-content: center; padding: 24px;
 }
 .hb-panel {
   width: min(560px, 100%); max-height: 86vh; overflow: auto;
-  background: var(--background); border: 1px solid rgba(0, 212, 255, 0.26);
+  background: var(--background); border: 1px solid var(--tint-border);
   border-radius: 12px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
   /* 让 select 下拉面板、滚动条等原生控件按深色渲染，避免白底白字看不见 */
   color-scheme: dark;
@@ -406,14 +406,14 @@ function switchToInline() {
 .hb-f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-muted); }
 .hb-f.span2 { grid-column: span 2; }
 .hb-i {
-  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(0, 212, 255, 0.18);
+  background: var(--hover-bg); border: 1px solid var(--tint-border);
   border-radius: 7px; padding: 7px 9px; color: var(--text-primary);
   font-family: inherit; font-size: 12.8px; width: 100%;
 }
 .hb-i:focus { outline: none; border-color: var(--primary); }
 .hb-i.mono { font-family: 'JetBrains Mono', Consolas, monospace; }
 .hb-i:disabled { opacity: 0.55; cursor: not-allowed; }
-.hb-i option { background: #0A1020; color: #E6EDF7; }
+.hb-i option { background: var(--option-bg); color: var(--text-primary); }
 /* 模型配置为空时的显式说明，避免只有一个空下拉看起来像坏了 */
 .hb-empty {
   display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
@@ -430,16 +430,16 @@ function switchToInline() {
 .hb-tpl {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0;
   padding: 7px 10px; border-radius: 8px; font-size: 11.8px; color: var(--text-muted);
-  background: rgba(0, 212, 255, 0.06); border: 1px solid rgba(0, 212, 255, 0.18);
+  background: var(--hover-bg); border: 1px solid var(--tint-border);
 }
 .hb-tpl b { color: var(--primary); font-weight: 600; }
 .hb-tpl-btn {
   height: 22px; padding: 0 10px; border-radius: 6px; cursor: pointer; font-family: inherit;
   font-size: 11px; color: var(--primary);
-  background: rgba(0, 212, 255, 0.12); border: 1px solid rgba(0, 212, 255, 0.35);
+  background: var(--hover-bg); border: 1px solid var(--tint-border);
 }
 .hb-tpl-btn:hover { background: rgba(0, 212, 255, 0.24); }
-.hb-note { background: rgba(0, 212, 255, 0.08); border: 1px solid rgba(0, 212, 255, 0.2); border-radius: 7px; padding: 8px 10px; }
+.hb-note { background: var(--hover-bg); border: 1px solid var(--tint-border); border-radius: 7px; padding: 8px 10px; }
 .hb-warn { margin: 0; font-size: 11.8px; color: var(--accent); line-height: 1.6; }
 .hb-result { margin: 0; font-size: 12px; line-height: 1.6; border-radius: 7px; padding: 8px 10px; }
 .hb-result.ok { background: rgba(0, 255, 136, 0.08); border: 1px solid rgba(0, 255, 136, 0.26); color: var(--secondary); }
@@ -447,13 +447,19 @@ function switchToInline() {
 .hb-foot { display: flex; align-items: center; gap: 8px; padding: 12px 18px 16px; }
 .hb-spacer { flex: 1; }
 .hb-btn {
-  background: rgba(0, 212, 255, 0.1); border: 1px solid rgba(0, 212, 255, 0.26);
+  background: rgba(0, 212, 255, 0.1); border: 1px solid var(--tint-border);
   border-radius: 7px; padding: 6px 12px; color: var(--primary);
   font-family: inherit; font-size: 12.5px; cursor: pointer;
 }
 .hb-btn:hover:not(:disabled) { border-color: var(--primary); color: #9DE8FF; }
 .hb-btn:disabled { opacity: 0.5; cursor: default; }
-.hb-btn.primary { background: linear-gradient(135deg, var(--primary), var(--secondary)); color: #04121C; border-color: transparent; font-weight: 600; }
+.hb-btn.primary { background: linear-gradient(135deg, var(--primary), var(--secondary)); color: var(--btn-primary-text); border-color: transparent; font-weight: 600; }
+/* primary 悬停保持渐变底与浅色文字，避免被通用 hover 覆盖 */
+.hb-btn.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--primary), var(--secondary));
+  color: var(--btn-primary-text); transform: translateY(-1px);
+  box-shadow: 0 4px 16px rgba(0, 212, 255, 0.4);
+}
 .hb-btn.ghost { background: transparent; color: var(--text-muted); }
 .hb-btn.ghost:hover { color: var(--primary); }
 </style>

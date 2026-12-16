@@ -17,7 +17,7 @@ const state = reactive({
   saving: false,
   error: '',
   list: [],
-  /** 当前选用的模型 ID；空串 = 本地演示 / 后端网关默认模型 */
+  /** 当前选用的模型 ID（下拉候选即全部已启用模型） */
   activeId: '',
   /** id → {ok, preview, error, elapsed}，用于「测试」按钮的行内反馈 */
   probes: {}
@@ -71,9 +71,17 @@ export function ensureModels() {
     try {
       const [list, settings] = await Promise.all([loadModels(), loadSettings()])
       state.list = list
-      // 恢复上次选用的模型（settings.modelId 指向已删除的模型时自动回落）
+      // 恢复上次选用的模型；settings.modelId 指向已删除/停用的模型时回落到第一个可用模型
       const saved = String(settings.modelId || '')
-      state.activeId = list.some((m) => m.id === saved && m.enabled) ? saved : ''
+      const fallback = list.find((m) => m.enabled && m.apiKey) || list.find((m) => m.enabled) || null
+      if (saved && list.some((m) => m.id === saved && m.enabled)) {
+        state.activeId = saved
+      } else {
+        state.activeId = fallback ? fallback.id : ''
+        if (state.activeId) {
+          try { await saveSettings({ modelId: state.activeId }) } catch (e) { /* 持久化失败不影响使用 */ }
+        }
+      }
     } catch (e) {
       console.warn('[useModelStore] 模型配置加载失败:', e)
       state.error = `模型配置加载失败：${e?.message || e}`
@@ -134,14 +142,17 @@ export async function removeModel(id) {
 
 export async function toggleModel(id, enabled) {
   const res = await updateModel(id, { enabled: enabled === undefined ? !findModel(id)?.enabled : !!enabled })
-  // 被停用的模型若正被选用，需要退回内置模式
-  if (res.ok && !res.model.enabled && state.activeId === id) await setActiveModel('')
+  // 被停用的模型若正被选用，回落到第一个可用模型（下拉不再有「默认网关」占位项）
+  if (res.ok && !res.model.enabled && state.activeId === id) {
+    const fallback = state.list.find((m) => m.enabled && m.id !== id)
+    await setActiveModel(fallback ? fallback.id : '')
+  }
   return res
 }
 
-/** 选择当前使用的模型（'' = 内置演示 / 后端网关），并持久化到 chat:settings */
+/** 选择当前使用的模型（须为已启用的模型 ID） */
 export async function setActiveModel(id) {
-  state.activeId = id && findModel(id) ? id : ''
+  state.activeId = id && findModel(id) && findModel(id).enabled ? id : ''
   try {
     await saveSettings({ modelId: state.activeId })
   } catch (e) {

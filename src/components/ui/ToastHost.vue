@@ -28,8 +28,8 @@ const { toast } = useToast()
   border-radius: 999px;
   font-size: 13px;
   font-weight: 600;
-  background: rgba(8, 14, 26, 0.96);
-  border: 1px solid rgba(0, 212, 255, 0.3);
+  background: var(--card-bg);
+  border: 1px solid var(--tint-border);
   color: var(--text-primary);
   box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
   pointer-events: none;
@@ -43,7 +43,7 @@ const { toast } = useToast()
   position: fixed; top: 66px; right: 22px; z-index: 2400;
   padding: 9px 15px; border-radius: 10px; max-width: 380px;
   font-size: 13px; color: var(--text-primary);
-  background: rgba(9, 14, 28, 0.96); border: 1px solid rgba(0, 212, 255, 0.36);
+  background: var(--card-bg); border: 1px solid var(--tint-border);
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.6);
 }
 .h-toast-enter-active, .h-toast-leave-active { transition: all 0.24s ease; }

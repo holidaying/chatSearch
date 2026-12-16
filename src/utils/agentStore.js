@@ -17,6 +17,7 @@
  */
 import { idbGet, idbSet, idbDel } from './idb'
 import { CHAT_KEYS, newId } from './chatStore'
+import { requestGetAgentConfigs, requestSaveAgentConfigs } from '@/api/agentExt'
 import { APP_TYPES, FACTORY_IDS, factoryAgents, normalizeAgent, resolveIcon } from '@/api/agent'
 
 const str = (v, d = '') => (v === undefined || v === null ? d : String(v))
@@ -88,8 +89,11 @@ let cache = null
 let pending = null
 
 /**
- * 读取本地智能体列表
- * ⚠️ 首启动判定必须用 !Array.isArray(saved)，不能用 !saved.length ——
+ * 读取智能体列表 —— 后端 agent-server 为真源（agent-configs 快照），IndexedDB 仅作回落缓存：
+ *   ① 后端有快照（agents 非 null）→ 用后端
+ *   ② 后端未存过（null）→ 读 IndexedDB 迁移上送；都没有 → 出厂种子播种
+ *   ③ 后端请求失败 → 回落 IndexedDB，行为与旧版本地模式一致
+ * ⚠️ 首启动判定必须区分「未存过(null)」与「用户删空([])」——
  *    否则用户把出厂项删空后，下次进来又会被重新塞回来，删除等于没生效。
  */
 export async function loadAgents(force = false) {
@@ -97,16 +101,29 @@ export async function loadAgents(force = false) {
   if (!force && pending) return pending
   pending = (async () => {
     try {
+      const res = await requestGetAgentConfigs()
+      if (res.ok && Array.isArray(res.agents)) {
+        cache = res.agents.map(normalizeLocalAgent).filter(Boolean)
+        await persistLocal(cache)
+        return cache
+      }
+      // 后端未存过（null）：IndexedDB 有历史数据则迁移上送，否则出厂种子播种
       const saved = await idbGet(CHAT_KEYS.agents)
       const list = Array.isArray(saved)
         ? saved.map(normalizeLocalAgent).filter(Boolean)
         : factoryList()
       cache = list
-      if (!Array.isArray(saved)) await saveAgents(list)
+      if (res.ok) await requestSaveAgentConfigs(list).catch(() => {})
+      if (!Array.isArray(saved)) await persistLocal(list)
       return cache
     } catch (e) {
-      console.warn('[agentStore] 读取本地智能体失败:', e)
-      cache = factoryList()
+      console.warn('[agentStore] 读取智能体失败（后端不可用，回落本地）:', e)
+      try {
+        const saved = await idbGet(CHAT_KEYS.agents)
+        cache = Array.isArray(saved) ? saved.map(normalizeLocalAgent).filter(Boolean) : factoryList()
+      } catch (e2) {
+        cache = factoryList()
+      }
       return cache
     } finally {
       pending = null
@@ -118,11 +135,22 @@ export async function loadAgents(force = false) {
 export async function saveAgents(list) {
   const arr = (Array.isArray(list) ? list : []).map(normalizeLocalAgent).filter(Boolean)
   cache = arr
-  const ok = await idbSet(CHAT_KEYS.agents, arr)
-  return ok ? arr : cache
+  await persistLocal(arr)
+  const res = await requestSaveAgentConfigs(arr).catch(() => ({ ok: false }))
+  if (!res.ok) console.warn('[agentStore] 智能体快照上送失败（本地已保存）:', res.error)
+  return arr
 }
 
-/** 恢复出厂：清掉本地存储并重新播种（只删 chat:agents 这一个 key） */
+/** IndexedDB 回落缓存写入（失败不阻塞主流程） */
+async function persistLocal(list) {
+  try {
+    await idbSet(CHAT_KEYS.agents, list)
+  } catch (e) {
+    console.warn('[agentStore] 本地缓存写入失败:', e)
+  }
+}
+
+/** 恢复出厂：清掉本地缓存并重新播种（后端快照随 saveAgents 全量覆盖） */
 export async function resetAgents() {
   await idbDel(CHAT_KEYS.agents)
   cache = null

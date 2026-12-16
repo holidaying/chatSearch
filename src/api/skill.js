@@ -54,6 +54,7 @@ function normalizeSkill(raw) {
     status,
     statusLabel: meta.label,
     statusTone: meta.tone,
+    category: Number(raw.category ?? 0),
     tags: tags.map(String),
     ownerName: String(raw.ownerName || raw.createBy || ''),
     publishTime: fmtTime(raw.publishTime),

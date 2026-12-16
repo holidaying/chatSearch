@@ -5,12 +5,18 @@ node_modules/
 dist/
 dist-ssr/
 *.local
+agent-server/target/
+
+# 测试文件
+agent-server/src/test/
+**/*Test.java
 
 # 本地工具与临时目录
 .build/
 .deploy/
 .workbuddy/
 .trae/
+.trae-html-share-packages/
 
 # 演示导出的数据文件
 演示导出文件/

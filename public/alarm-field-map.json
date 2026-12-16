@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "remark": "警情核查统一字段映射表。unifiedFields 定义统一输出的字段：key 为统一输出字段名（传给 Dify 工作流的字段），label 为页面展示列名，aliases 为源数据候选字段名（MCP 工具返回的英文键或 Excel 中文表头均可）。匹配规则：不区分大小写、忽略空格与下划线，按 aliases 顺序取第一个命中的源字段。字段换名或新增字段时，在对应项的 aliases 里追加即可，无需改代码。",
+  "unifiedFields": [
+    { "key": "alarmId", "label": "报警编号", "aliases": ["报警编号", "警情编号", "接警编号", "事件编号", "案卷编号", "alarmId", "alarmNo", "eventId", "caseId", "reportId", "id"] },
+    { "key": "alarmTime", "label": "报警时间", "aliases": ["报警时间", "接警时间", "发生时间", "告警时间", "时间", "alarmTime", "reportTime", "occurTime", "alarmDate", "eventTime", "time", "datetime"] },
+    { "key": "deviceName", "label": "设备名称", "aliases": ["设备名称", "摄像机名称", "摄像头名称", "点位名称", "设备", "deviceName", "cameraName", "channelName", "pointName", "device_label", "name"] },
+    { "key": "deviceId", "label": "设备编号", "aliases": ["设备编号", "设备ID", "设备id", "通道编号", "deviceId", "cameraId", "channelId", "deviceCode", "deviceNo"] },
+    { "key": "alarmType", "label": "报警类型", "aliases": ["报警类型", "告警类型", "事件类型", "类型", "alarmType", "eventType", "type", "category"] },
+    { "key": "alarmContent", "label": "报警内容", "aliases": ["报警内容", "报警描述", "告警内容", "内容", "描述", "详情", "alarmContent", "description", "content", "message", "detail", "remark", "text"] },
+    { "key": "location", "label": "安装位置", "aliases": ["安装位置", "位置", "地址", "所属区域", "区域", "location", "address", "area", "region", "position", "district", "place"] },
+    { "key": "level", "label": "报警级别", "aliases": ["报警级别", "告警级别", "级别", "等级", "level", "priority", "grade", "severity"] },
+    { "key": "handleStatus", "label": "处理状态", "aliases": ["处理状态", "处置状态", "告警状态", "状态", "handleStatus", "processStatus", "status", "state"] },
+    { "key": "handler", "label": "处理人", "aliases": ["处理人", "处置人", "负责人", "handler", "assignee", "operator", "processor", "owner"] },
+    { "key": "handleTime", "label": "处理时间", "aliases": ["处理时间", "处置时间", "完成时间", "handleTime", "processTime", "finishTime", "closeTime", "endTime"] }
+  ]
+}

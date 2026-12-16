@@ -31,14 +31,12 @@ export default defineConfig({
           })
         }
       },
-      // 千问「token 套餐」网关：/llm-api/xxx → https://token-plan.maas.qianwenaiapi.com/xxx
-      // 该网关对携带 Authorization 的 CORS 预检直接返回 401 且不带 Access-Control-Allow-Origin，
-      // 浏览器无法直连，必须经代理转发；生产由 nginx 反代同名前缀（见 deploy/nginx.conf）
-      '/llm-api': {
-        target: 'https://token-plan.maas.qianwenaiapi.com',
+      // agent-server：system 聊天数据落盘服务（9008），context-path 为 /api/v1
+      // 对外统一前缀 /agent-api，rewrite 映射到后端 context-path；生产由 nginx 反代同名前缀
+      '/agent-api': {
+        target: 'http://192.168.50.206:9008',
         changeOrigin: true,
-        secure: true,
-        rewrite: (p) => p.replace(/^\/llm-api/, '')
+        rewrite: (p) => p.replace(/^\/agent-api/, '/api/v1')
       },
       // znt-server：/mcp-api/mcp/ → http://192.168.50.206:8000/mcp/，/mcp-api/admin/* → /admin/*
       // 该服务未挂 CORSMiddleware，浏览器无法直连，必须经 dev proxy；生产由 nginx 反代同名前缀

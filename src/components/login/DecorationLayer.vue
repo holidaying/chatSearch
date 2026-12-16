@@ -259,7 +259,7 @@
   position: absolute;
   width: 100px;
   height: 100px;
-  border: 2px solid rgba(0, 212, 255, 0.2);
+  border: 2px solid var(--tint-border);
   z-index: 5;
 }
 

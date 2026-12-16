@@ -37,22 +37,22 @@ function formatCell(v) {
 </script>
 
 <style scoped>
-.roster-preview { border-top: 1px solid rgba(0, 212, 255, 0.1); padding: 16px 22px 18px; }
+.roster-preview { border-top: 1px solid var(--tint-border); padding: 16px 22px 18px; }
 .preview-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 10px; flex-wrap: wrap; }
 .preview-title { font-size: 13px; font-weight: 700; color: var(--text-secondary); letter-spacing: 1px; }
 .preview-cols { font-size: 12px; color: var(--text-muted); }
-.preview-table-wrap { overflow-x: auto; border-radius: 10px; border: 1px solid rgba(0, 212, 255, 0.1); }
+.preview-table-wrap { overflow-x: auto; border-radius: 10px; border: 1px solid var(--tint-border); }
 .preview-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .preview-table th {
   padding: 9px 14px; text-align: left; white-space: nowrap;
-  background: rgba(0, 212, 255, 0.07); color: var(--text-secondary);
+  background: var(--hover-bg); color: var(--text-secondary);
   font-size: 12px; font-weight: 700; letter-spacing: 0.5px;
-  border-bottom: 1px solid rgba(0, 212, 255, 0.12);
+  border-bottom: 1px solid var(--tint-border);
 }
 .preview-table td {
   padding: 9px 14px; color: var(--text-primary); white-space: nowrap;
-  border-bottom: 1px solid rgba(0, 212, 255, 0.05); max-width: 220px; overflow: hidden; text-overflow: ellipsis;
+  border-bottom: 1px solid var(--tint-border); max-width: 220px; overflow: hidden; text-overflow: ellipsis;
 }
 .preview-table tbody tr:last-child td { border-bottom: none; }
-.preview-table tbody tr:hover { background: rgba(0, 212, 255, 0.04); }
+.preview-table tbody tr:hover { background: var(--tint-bg); }
 </style>

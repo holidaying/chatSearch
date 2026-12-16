@@ -1,16 +1,19 @@
 /**
- * 模型直连适配层 —— OpenAI 兼容 / Anthropic 双协议
+ * 模型调用适配层 —— OpenAI 兼容（经 agent-server 网关转发）/ Anthropic（浏览器直连）双通道
  *
  * 与 api/chat.js 的分工：
- *   api/chat.js   → 自有后端网关（/api/v1/chat/completions），dataMode=remote 时使用
- *   api/provider.js → 浏览器直连第三方模型服务（用户在「设置模型」里配置的 baseUrl + apiKey）
+ *   api/chat.js   → 会话/消息/模型配置等自有后端数据接口
+ *   api/provider.js → 对话补全调用：
+ *       openai 兼容协议（千问/DeepSeek/智谱/MiniMax…）统一走 agent-server 网关
+ *       POST /agent-api/chat/completions（body 传 modelId，服务端按已保存配置解析
+ *       baseUrl/apiKey，apiKey 不回传浏览器，彻底规避 CORS 与密钥暴露问题）；
+ *       anthropic 协议暂未接入网关，仍浏览器直连。
  *
  * 统一返回包，任何异常都不 throw：
- *   { ok, content, reasoning, images, aborted, error, elapsed, url, provider }
- *
- * ⚠️ 浏览器直连受目标服务 CORS 策略限制；若被拦截，请把 baseUrl 指向自建的后端代理。
+ *   { ok, content, reasoning, images, toolCalls, aborted, error, elapsed, url, provider }
  */
 import { PROVIDERS, ANTHROPIC_VERSION, completionUrl, parseHeaders, isDifyProvider } from '@/utils/modelStore'
+import { DEFAULT_API_ROOT, authHeaders } from './chat'
 import { callDifyChat } from './dify'
 
 // ============ 消息转换 ============
@@ -290,6 +293,74 @@ async function readErrorBody(resp) {
   return `HTTP ${resp.status}${hint}：${detail}`
 }
 
+// ============ OpenAI 兼容：agent-server 网关转发 ============
+
+/**
+ * 经网关调用一个已保存的 openai 兼容模型。
+ * 请求体只带 modelId + 已归一化消息，baseUrl/apiKey 由服务端按配置快照解析。
+ */
+async function gatewayChat({ cfg, messages, stream, signal, onDelta, onReasoning, tools, sessionId, started }) {
+  const empty = { content: '', reasoning: '', images: [], toolCalls: [] }
+  if (!cfg.id) {
+    return { ok: false, ...empty, error: `模型「${cfg.name}」尚未保存，请先保存后再调用（网关按已保存配置转发）` }
+  }
+  const { messages: msgs, system } = toOpenAIMessages(messages)
+  // Chat Completions 协议里 system 不是顶层字段，而是 messages 的第一条；
+  // 丢了它智能体提示词就完全不会发出，必须放回队首。
+  if (system) msgs.unshift({ role: 'system', content: system })
+  const body = { modelId: cfg.id, messages: msgs, stream, sessionId: sessionId || '' }
+  if (Array.isArray(tools) && tools.length) body.tools = tools
+  const url = `${DEFAULT_API_ROOT}/chat/completions`
+
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders() },
+      body: JSON.stringify(body),
+      signal
+    })
+    if (!resp.ok) {
+      return { ok: false, ...empty, error: await readErrorBody(resp), elapsed: Date.now() - started, url, provider: 'gateway' }
+    }
+
+    if (!stream || !resp.body) {
+      const obj = await resp.json().catch(() => null)
+      if (obj?.error) {
+        return { ok: false, ...empty, error: String(obj.error.message || JSON.stringify(obj.error)), elapsed: Date.now() - started, url, provider: 'gateway' }
+      }
+      const got = extractOnce(obj, 'openai')
+      return { ok: true, ...got, images: [], elapsed: Date.now() - started, url, provider: 'gateway' }
+    }
+
+    const acc = { content: '', reasoning: '', toolCalls: [], error: '' }
+    const framed = await readSse(resp, (obj) => {
+      // 网关错误帧（{ error: { message } }）：记录后终止累加
+      if (obj && obj.error && !obj.choices) {
+        acc.error = String(obj.error.message || JSON.stringify(obj.error))
+        return
+      }
+      const before = { ...acc }
+      applyOpenAIDelta(obj, acc)
+      if (acc.reasoning !== before.reasoning) onReasoning?.(acc.reasoning.slice(before.reasoning.length), acc.reasoning)
+      if (acc.content !== before.content) onDelta?.(acc.content.slice(before.content.length), acc.content)
+    })
+
+    if (acc.error && !acc.content && !acc.reasoning && !acc.toolCalls.length) {
+      return { ok: false, ...empty, error: acc.error, elapsed: Date.now() - started, url, provider: 'gateway' }
+    }
+    if (!framed) {
+      return { ok: false, ...empty, error: `${url} 返回了空响应（可能不是流式接口）`, elapsed: Date.now() - started, url, provider: 'gateway' }
+    }
+    if (!acc.content && !acc.reasoning && !acc.toolCalls.length) {
+      return { ok: false, ...empty, error: `${url} 流式响应中没有内容，请检查模型标识是否正确`, elapsed: Date.now() - started, url, provider: 'gateway' }
+    }
+    return { ok: true, ...acc, images: [], elapsed: Date.now() - started, url, provider: 'gateway' }
+  } catch (e) {
+    const f = friendlyError(e, url, 'gateway')
+    return { ok: false, ...empty, aborted: !!f.aborted, error: f.error, elapsed: Date.now() - started, url, provider: 'gateway' }
+  }
+}
+
 // ============ 对外入口 ============
 
 /**
@@ -302,7 +373,7 @@ async function readErrorBody(resp) {
  * @param {{cfg:Object, messages:Array, thinking?:boolean, stream?:boolean, signal?:AbortSignal,
  *          onDelta?:Function, onReasoning?:Function, conversationId?:string}} params
  */
-export async function callProvider({ cfg, messages, thinking = false, stream = true, signal, onDelta, onReasoning, conversationId, tools }) {
+export async function callProvider({ cfg, messages, thinking = false, stream = true, signal, onDelta, onReasoning, conversationId, tools, sessionId }) {
   const started = Date.now()
   const empty = { content: '', reasoning: '', images: [], toolCalls: [] }
   if (!cfg) return { ok: false, ...empty, error: '未选择模型配置' }
@@ -313,6 +384,12 @@ export async function callProvider({ cfg, messages, thinking = false, stream = t
   // 这样「设置模型」里的连通性测试（probeProvider）也自动支持 Dify。
   if (isDifyProvider(cfg.provider)) {
     return callDifyChat({ cfg, messages, stream, signal, onDelta, onReasoning, conversationId })
+  }
+
+  // OpenAI 兼容协议统一走 agent-server 网关转发：
+  // 规避浏览器直连 CORS 拦截，apiKey 只存后端不进浏览器请求，服务端具备重试/熔断/并发治理
+  if (cfg.provider !== 'anthropic') {
+    return gatewayChat({ cfg, messages, stream, signal, onDelta, onReasoning, tools, sessionId, started })
   }
 
   const { url, headers, body, provider } = buildRequest(cfg, { messages, thinking, stream, tools })

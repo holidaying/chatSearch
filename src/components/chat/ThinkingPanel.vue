@@ -49,8 +49,8 @@ watch(() => props.streaming, (v, old) => {
 <style scoped>
 .thinking {
   margin-bottom: 10px; border-radius: 10px;
-  background: rgba(0, 212, 255, 0.05);
-  border: 1px solid rgba(0, 212, 255, 0.16);
+  background: var(--tint-bg);
+  border: 1px solid var(--tint-border);
   overflow: hidden; transition: border-color 0.25s;
 }
 .thinking.open { border-color: rgba(0, 255, 136, 0.28); }
@@ -61,7 +61,7 @@ watch(() => props.streaming, (v, old) => {
   font-family: inherit; font-size: 12.5px; font-weight: 600; letter-spacing: 0.4px;
   transition: background 0.2s;
 }
-.th-head:hover { background: rgba(0, 212, 255, 0.06); color: var(--primary); }
+.th-head:hover { background: var(--hover-bg); color: var(--primary); }
 .th-icon { display: flex; align-items: center; color: var(--secondary); }
 .th-icon.spinning { animation: th-pulse 1.2s ease-in-out infinite; color: var(--primary); }
 @keyframes th-pulse { 50% { opacity: 0.35; } }
@@ -71,7 +71,7 @@ watch(() => props.streaming, (v, old) => {
 .th-body { padding: 0 12px 10px; }
 .th-text {
   margin: 0; padding: 9px 11px; border-radius: 8px;
-  background: rgba(4, 8, 18, 0.5);
+  background: var(--surface-bg);
   font-size: 12.8px; line-height: 1.7; color: var(--text-secondary);
   white-space: pre-wrap; word-break: break-word;
   border-left: 2px solid rgba(0, 255, 136, 0.35);

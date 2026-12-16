@@ -33,6 +33,8 @@
           <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
         </button>
       </div>
+      <!-- 必填参数提示：发送前告知格式，不符合要求的输入会被拦截 -->
+      <div v-if="requiredHint" class="tool-hint">必填：{{ requiredHint }}</div>
 
       <textarea
         ref="ta"
@@ -41,7 +43,7 @@
         rows="1"
         :disabled="disabled"
         :placeholder="placeholder"
-        @input="resize"
+        @input="onTaInput"
         @click="syncSlash"
         @keydown="onKeydown"
         @paste="onPaste"
@@ -62,6 +64,24 @@
               <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
               <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
             </svg>
+          </button>
+          <button
+            class="tool toggle mic"
+            :class="{ on: voiceOn, err: voiceError, busy: voiceBusy }"
+            type="button"
+            :disabled="voiceBusy"
+            :title="voiceTip"
+            @click="toggleVoice"
+          >
+            <svg v-if="!voiceBusy" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="2.5" width="6" height="11" rx="3" />
+              <path d="M5.5 11a6.5 6.5 0 0 0 13 0" /><line x1="12" y1="17.5" x2="12" y2="21" />
+              <path d="M8.5 21h7" />
+            </svg>
+            <svg v-else class="mic-spin" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <path d="M21 12a9 9 0 1 1-6.2-8.56" />
+            </svg>
+            {{ voiceBusy ? '转写中' : (voiceOn ? '停止' : '语音') }}
           </button>
           <button
             class="tool toggle"
@@ -189,16 +209,29 @@ import { PLACEHOLDER_IMG } from '@/utils/excel'
 import { GROUP_META, groupOf } from '@/api/agent'
 import { useChatStore } from '@/composables/useChatStore'
 import { useMcpStore } from '@/composables/useMcpStore'
+import { useSpeechRecognition } from '@/composables/useSpeechRecognition'
+import { useAsrDictation } from '@/composables/useAsrDictation'
 
-const { selectedMcpTool, setSelectedMcpTool, clearSelectedMcpTool } = useChatStore()
+const { state, selectedMcpTool, setSelectedMcpTool, clearSelectedMcpTool, toolParamsSummary } = useChatStore()
 const { ensureServers: ensureMcpServers, refreshTools, enabledServers } = useMcpStore()
+
+/** 当前选中工具的必填参数摘要（供发送前格式提示） */
+const requiredHint = computed(() => {
+  const schema = selectedMcpTool?.value?.tool?.inputSchema
+  if (!schema) return ''
+  const list = toolParamsSummary(schema, { requiredOnly: true })
+  if (!list.length) return ''
+  return list
+    .map((p) => `${p.name}（${p.type}${p.enum ? `：${p.enum.join('/')}` : ''}${p.desc ? `，${p.desc}` : ''}）`)
+    .join('；')
+})
 
 const props = defineProps({
   sending: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
   defaultThinking: { type: Boolean, default: true },
   agentName: { type: String, default: '' },
-  /** 当前选用的模型 ID（'' = 内置演示 / 后端网关默认模型） */
+  /** 当前选用的模型 ID（下拉候选即全部已启用的模型，统一经 agent-server 网关转发） */
   modelValue: { type: String, default: '' },
   models: {
     type: Array,
@@ -239,6 +272,119 @@ const focused = ref(false)
 const urlMode = ref(false)
 const urlText = ref('')
 const tip = ref('')
+
+// ---- 语音输入（双路线，设置面板可显式选择，默认浏览器识别）----
+// 路线① browser：Web Speech API（浏览器内置 ASR，流式出字）——识别引擎在厂商云端，需外网
+// 路线② backend：MediaRecorder 录音 → agent-server /asr → 内网 whisper 服务（内网适用）
+// 路由规则：settings.voiceAsrMode 显式选择优先；browser 模式识别服务不可达时当次自动降级
+// 路线②并提示（不覆盖用户选择）；录音中手动打字 → 静默停止并保留输入框现状。
+const voiceCtl = useSpeechRecognition({
+  lang: 'zh-CN',
+  onError: onVoiceError
+})
+const asrCtl = useAsrDictation({
+  maxSeconds: 60,
+  onError: (msg) => { voiceOn.value = false; voiceError.value = true; flash(msg) },
+  onFinish: (t) => {
+    voiceOn.value = false
+    voiceError.value = false
+    const addition = String(t || '').trim()
+    if (!addition) { flash('没有识别到语音内容'); return }
+    text.value = joinVoice(asrBase.value, addition)
+    nextTick(resize)
+    ta.value && ta.value.focus()
+  }
+})
+const voiceOn = ref(false)
+const voiceError = ref(false)
+/** 录音结束、等待服务端转写返回（模板自动解包显示「转写中」） */
+const voiceBusy = asrCtl.busy
+const voiceMode = ref('') // 'browser' | 'record'（本次实际生效路线）
+/** 语音按钮提示文案 */
+const voiceTip = computed(() => {
+  if (voiceOn.value) {
+    return voiceMode.value === 'browser' ? '正在听写，点击停止' : '正在录音，点击完成后转写'
+  }
+  const label = voiceAsrMode.value === 'backend' ? '后端录音转写' : '浏览器识别'
+  return `语音输入（${label}），点击开始`
+})
+/** 用户设置的识别路线：browser（默认）/ backend，见 ApiSettingsPanel 的「语音识别方式」 */
+const voiceAsrMode = computed(() => (state.settings && state.settings.voiceAsrMode) || 'browser')
+/** 录音起始时的输入框快照：识别文本一律追加在它之后 */
+const voiceBase = ref('')
+/** 录音转写路线的追加基准（无流式中间结果，结束一次性追加） */
+const asrBase = ref('')
+watch(() => voiceCtl.combined.value, (val) => {
+  if (!voiceOn.value || voiceMode.value !== 'browser') return
+  text.value = joinVoice(voiceBase.value, val)
+  nextTick(resize)
+})
+/** 两段文本拼接时智能补一个空格间隔（中英文混排都适用） */
+function joinVoice(base, addition) {
+  const b = base || ''
+  const a = (addition || '').trim()
+  if (!a) return b
+  if (!b) return a
+  return /[ \n]$/.test(b) || /^\s/.test(a) ? b + a : `${b} ${a}`
+}
+function onVoiceError(msg) {
+  voiceOn.value = false
+  voiceError.value = true
+  flash(msg)
+}
+/** 浏览器模式识别服务不可达：当次降级到后端识别（不改设置，用户选择优先） */
+function onVoiceErrorWithFallback(msg) {
+  onVoiceError(msg)
+  if (/网络异常|不支持/.test(String(msg || '')) && navigator.mediaDevices) {
+    flash(`${msg}　已当次改用后端识别，请再次点击语音按钮`)
+    startRecordVoice()
+  }
+}
+async function toggleVoice() {
+  if (voiceOn.value) {
+    // 停止：路线①输入框已显示最新结果直接保留；路线②触发转写
+    voiceOn.value = false
+    if (voiceMode.value === 'browser') voiceCtl.stop()
+    else asrCtl.stop()
+    return
+  }
+  voiceError.value = false
+  if (voiceAsrMode.value === 'backend') {
+    startRecordVoice()
+    return
+  }
+  const base = text.value ? (/[ \n]$/.test(text.value) ? text.value : `${text.value} `) : ''
+  if (!voiceCtl.supported.value) {
+    // 浏览器不支持 Web Speech：直接走后端识别
+    onVoiceErrorWithFallback('当前浏览器不支持语音识别')
+    return
+  }
+  voiceMode.value = 'browser'
+  voiceBase.value = base
+  if (voiceCtl.start()) {
+    voiceOn.value = true
+    return
+  }
+  voiceError.value = true
+}
+async function startRecordVoice() {
+  const base = text.value ? (/[ \n]$/.test(text.value) ? text.value : `${text.value} `) : ''
+  voiceMode.value = 'record'
+  asrBase.value = base
+  voiceBase.value = base
+  if (await asrCtl.start()) voiceOn.value = true
+  else voiceError.value = true
+}
+function stopVoiceKeepText() {
+  if (!voiceOn.value) return
+  voiceOn.value = false
+  if (voiceMode.value === 'browser') voiceCtl.stop()
+  else asrCtl.abort() // 手动打字打断录音转写：丢弃录音不转写
+}
+function onTaInput() {
+  resize()
+  if (voiceOn.value) stopVoiceKeepText()
+}
 
 // ---- 智能体选择（按钮面板 / 「/」快捷面板共用）----
 const pickerOpen = ref(false)
@@ -629,12 +775,12 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 </script>
 
 <style scoped>
-.composer { padding: 14px 26px 16px; background: rgba(6, 9, 18, 0.72); border-top: 1px solid rgba(0, 212, 255, 0.14); }
+.composer { padding: 14px 26px 16px; background: var(--navbar-bg); border-top: 1px solid var(--tint-border); }
 .box {
   position: relative;
   border-radius: 14px; padding: 10px 12px 8px;
-  background: rgba(10, 16, 32, 0.9);
-  border: 1px solid rgba(0, 212, 255, 0.2); transition: all 0.22s;
+  background: var(--card-bg);
+  border: 1px solid var(--tint-border); transition: all 0.22s;
 }
 .box.focused { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(0, 212, 255, 0.09), 0 8px 26px rgba(0, 0, 0, 0.35); }
 .ta {
@@ -650,13 +796,27 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 .tool {
   display: inline-flex; align-items: center; gap: 5px;
   height: 30px; padding: 0 10px; border-radius: 8px; cursor: pointer;
-  background: transparent; border: 1px solid rgba(0, 212, 255, 0.16);
+  background: transparent; border: 1px solid var(--tint-border);
   color: var(--text-secondary); font-size: 12.5px; font-family: inherit; transition: all 0.2s;
 }
-.tool:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.42); background: rgba(0, 212, 255, 0.08); }
+.tool:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.42); background: var(--hover-bg); }
 .tool.toggle.on {
   color: var(--secondary); border-color: rgba(0, 255, 136, 0.45);
   background: rgba(0, 255, 136, 0.1); box-shadow: 0 0 12px rgba(0, 255, 136, 0.15);
+}
+/* 语音按钮：录音中红色脉动呼吸，出错时短暂红边提示 */
+.tool.toggle.mic.on {
+  color: #ff6b6b; border-color: rgba(255, 107, 107, 0.5);
+  background: rgba(255, 107, 107, 0.1);
+  animation: micPulse 1.5s ease-in-out infinite;
+}
+.tool.toggle.mic.err { color: #ff6b6b; border-color: rgba(255, 107, 107, 0.55); }
+.tool.toggle.mic.busy { color: var(--primary); border-color: rgba(0, 212, 255, 0.45); cursor: wait; }
+.mic-spin { animation: micSpin 0.9s linear infinite; }
+@keyframes micSpin { to { transform: rotate(360deg); } }
+@keyframes micPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 107, 107, 0.32); }
+  50% { box-shadow: 0 0 0 7px rgba(255, 107, 107, 0); }
 }
 .model { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
 
@@ -678,8 +838,8 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
      这里整体按可视空间封顶，列表内部再滚动，保证「选择智能体 / MCP 工具」这一行始终可见 */
   display: flex; flex-direction: column;
   max-height: min(560px, max(190px, calc(100vh - 280px)));
-  background: rgba(8, 13, 28, 0.97);
-  border: 1px solid rgba(0, 212, 255, 0.3);
+  background: var(--card-bg);
+  border: 1px solid var(--tint-border);
   box-shadow: 0 -12px 34px rgba(0, 0, 0, 0.55);
   animation: pkIn 0.18s ease-out;
 }
@@ -687,7 +847,7 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 .pk-head {
   flex: none;
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px;
-  border-bottom: 1px solid rgba(0, 212, 255, 0.14);
+  border-bottom: 1px solid var(--tint-border);
   font-size: 11.5px; color: var(--text-muted);
 }
 .pk-title { font-weight: 600; color: var(--primary); }
@@ -700,11 +860,11 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 .pk-tab {
   height: 20px; padding: 0 8px; border-radius: 999px; cursor: pointer;
   font-size: 11px; color: var(--text-secondary);
-  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(0, 212, 255, 0.18);
+  background: var(--hover-bg); border: 1px solid var(--tint-border);
 }
-.pk-tab:hover { color: var(--text-primary); border-color: rgba(0, 212, 255, 0.4); }
+.pk-tab:hover { color: var(--text-primary); border-color: var(--primary); }
 .pk-tab.on {
-  color: #041018; background: var(--primary); border-color: var(--primary); font-weight: 600;
+  color: var(--primary); background: var(--tint-bg); border-color: var(--primary); font-weight: 600;
 }
 /* 中枢业务智能体接入后候选共 17 行，MCP 工具整组排在最后，固定高度会把它顶到折叠线以下，
    看起来就像「工具调不出来」；改为随弹层剩余空间伸缩 + 可见滚动条，并配合头部「全部 / 智能体 /
@@ -713,18 +873,18 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 .pk-list::-webkit-scrollbar { width: 8px; }
 .pk-list::-webkit-scrollbar-thumb { background: rgba(0, 212, 255, 0.28); border-radius: 4px; }
 .pk-list::-webkit-scrollbar-thumb:hover { background: rgba(0, 212, 255, 0.45); }
-.pk-list::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.04); }
+.pk-list::-webkit-scrollbar-track { background: var(--hover-bg); }
 .pk-group {
   position: sticky; top: 0; z-index: 1;
   display: flex; align-items: center; gap: 6px; padding: 8px 8px 4px;
   font-size: 11px; letter-spacing: 0.4px; color: var(--text-muted);
-  background: rgba(8, 14, 26, 0.98);
+  background: var(--card-bg);
 }
 .pk-group:first-child { padding-top: 2px; }
 .pk-gname { font-weight: 600; color: var(--primary); }
 .pk-gcount {
   padding: 0 6px; border-radius: 999px; font-size: 10.5px; color: var(--text-secondary);
-  background: rgba(0, 212, 255, 0.12); border: 1px solid rgba(0, 212, 255, 0.2);
+  background: var(--hover-bg); border: 1px solid var(--tint-border);
 }
 .pk-gtip { margin-left: auto; opacity: 0.78; }
 .pk-err {
@@ -760,10 +920,10 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 .pk-empty { margin: 0; padding: 14px 12px; text-align: center; font-size: 12px; color: var(--text-muted); }
 .model-sel {
   height: 30px; padding: 0 8px; border-radius: 8px; cursor: pointer;
-  background: rgba(10, 16, 32, 0.9); color: var(--text-secondary);
-  border: 1px solid rgba(0, 212, 255, 0.16); font-family: inherit; font-size: 12.5px; outline: none;
+  background: var(--card-bg); color: var(--text-secondary);
+  border: 1px solid var(--tint-border); font-family: inherit; font-size: 12.5px; outline: none;
 }
-.model-sel:hover { border-color: rgba(0, 212, 255, 0.4); color: var(--primary); }
+.model-sel:hover { border-color: var(--primary); color: var(--primary); }
 .model-warn {
   padding: 2px 7px; border-radius: 6px; font-size: 11px; white-space: nowrap;
   color: var(--accent); background: rgba(255, 107, 53, 0.12);
@@ -779,7 +939,7 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 }
 .btn-send {
   background: linear-gradient(135deg, var(--primary), var(--secondary));
-  border: 0; color: #04101c; box-shadow: 0 4px 16px rgba(0, 212, 255, 0.3);
+  border: 0; color: var(--btn-primary-text); box-shadow: 0 4px 16px rgba(0, 212, 255, 0.3);
 }
 .btn-send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 6px 22px rgba(0, 212, 255, 0.42); }
 .btn-send:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
@@ -792,18 +952,18 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 .attach { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .att {
   position: relative; width: 64px; height: 64px; border-radius: 10px; overflow: hidden;
-  border: 1px solid rgba(0, 212, 255, 0.28); background: rgba(4, 8, 18, 0.6);
+  border: 1px solid var(--tint-border); background: var(--surface-bg);
 }
 .att img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .att-x {
   position: absolute; top: 2px; right: 2px;
   width: 18px; height: 18px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(2, 6, 14, 0.8); border: 1px solid rgba(255, 107, 53, 0.5);
+  background: var(--card-bg); border: 1px solid rgba(255, 107, 53, 0.5);
   color: var(--accent); cursor: pointer;
 }
 .att-x:hover { background: var(--accent); color: #fff; }
-.url { width: 190px; height: 64px; border-radius: 10px; padding: 0 10px; background: rgba(4, 8, 18, 0.6); border: 1px dashed rgba(0, 212, 255, 0.3); }
+.url { width: 190px; height: 64px; border-radius: 10px; padding: 0 10px; background: var(--surface-bg); border: 1px dashed rgba(0, 212, 255, 0.3); }
 .url-input {
   width: 100%; background: transparent; border: 0; outline: none;
   color: var(--text-primary); font-family: inherit; font-size: 12.5px;
@@ -817,8 +977,14 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
   display: inline-flex; align-items: center; gap: 6px;
   width: fit-content; max-width: 100%; margin-bottom: 8px; padding: 4px 8px 4px 6px;
   border-radius: 8px; font-size: 12px;
-  color: var(--primary); background: rgba(0, 212, 255, 0.08);
-  border: 1px solid rgba(0, 212, 255, 0.32);
+  color: var(--primary); background: var(--hover-bg);
+  border: 1px solid var(--tint-border);
+}
+.tool-hint {
+  width: 100%; margin-bottom: 8px; padding: 5px 10px; border-radius: 8px;
+  font-size: 11.5px; line-height: 1.6; word-break: break-all;
+  color: var(--text-muted); background: var(--tint-bg);
+  border: 1px dashed var(--tint-border);
 }
 .tc-ico { flex: none; }
 .tc-label { color: var(--text-muted); }
@@ -827,7 +993,7 @@ defineExpose({ fill, sendText, restoreDraft, focus: () => ta.value?.focus() })
 .tc-x {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
   width: 16px; height: 16px; margin-left: 2px; padding: 0; border-radius: 50%;
-  background: transparent; border: 1px solid rgba(0, 212, 255, 0.3); color: var(--text-muted);
+  background: transparent; border: 1px solid var(--tint-border); color: var(--text-muted);
   cursor: pointer; transition: all 0.18s;
 }
 .tc-x:hover { color: #fff; background: var(--accent); border-color: var(--accent); }

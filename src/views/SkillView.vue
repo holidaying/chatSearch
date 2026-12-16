@@ -127,8 +127,8 @@ onMounted(load)
   gap: 16px;
 }
 .panel {
-  background: rgba(8, 11, 22, 0.85);
-  border: 1px solid rgba(0, 212, 255, 0.18);
+  background: var(--card-bg);
+  border: 1px solid var(--tint-border);
   border-radius: 14px;
   padding: 16px 18px;
   backdrop-filter: blur(8px);
@@ -141,9 +141,9 @@ onMounted(load)
   align-items: center;
   gap: 8px;
   padding: 0 10px;
-  border: 1px solid rgba(0, 212, 255, 0.24);
+  border: 1px solid var(--tint-border);
   border-radius: 10px;
-  background: rgba(4, 8, 18, 0.6);
+  background: var(--surface-bg);
   color: var(--text-muted);
 }
 .search input { flex: 1; border: none; background: transparent; color: var(--text-primary); font-size: 13.5px; padding: 10px 0; outline: none; }
@@ -159,8 +159,8 @@ onMounted(load)
   font-size: 13px;
   padding: 8px 14px;
   border-radius: 9px;
-  border: 1px solid rgba(0, 212, 255, 0.35);
-  background: rgba(0, 212, 255, 0.08);
+  border: 1px solid var(--tint-border);
+  background: var(--hover-bg);
   color: var(--primary);
   cursor: pointer;
 }
@@ -173,8 +173,8 @@ onMounted(load)
 .skel { height: 118px; border-radius: 12px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
 .card {
-  border: 1px solid rgba(0, 212, 255, 0.16);
-  background: rgba(10, 16, 34, 0.72);
+  border: 1px solid var(--tint-border);
+  background: var(--surface-bg);
   border-radius: 12px;
   padding: 14px 15px;
   display: flex;
@@ -183,7 +183,7 @@ onMounted(load)
 }
 .card-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
 .card-name { font-size: 14.5px; font-weight: 600; color: var(--text-primary); }
-.chip { font-size: 11px; padding: 1px 7px; border-radius: 20px; border: 1px solid rgba(0, 212, 255, 0.35); color: var(--primary); }
+.chip { font-size: 11px; padding: 1px 7px; border-radius: 20px; border: 1px solid var(--tint-border); color: var(--primary); }
 .chip.gray { border-color: rgba(184, 212, 238, 0.28); color: var(--text-muted); }
 .chip.green { border-color: rgba(0, 255, 136, 0.4); color: var(--secondary); }
 .chip.amber { border-color: rgba(255, 178, 0, 0.42); color: #ffb200; }

@@ -283,8 +283,8 @@ onUnmounted(() => {
 
 /* ── 关键词 Banner ─────────────────────── */
 .keyword-bar {
-  background: rgba(6, 9, 18, 0.98);
-  border-bottom: 1px solid rgba(0, 212, 255, 0.15);
+  background: var(--navbar-bg);
+  border-bottom: 1px solid var(--tint-border);
   padding: 14px 40px;
   flex-shrink: 0;
 }
@@ -317,7 +317,7 @@ onUnmounted(() => {
   padding: 8px 18px;
   border-radius: 10px;
   border: 1.5px solid rgba(0,212,255,0.3);
-  background: rgba(0,212,255,0.08);
+  background: var(--hover-bg);
   color: var(--text-secondary);
   font-size: 13px;
   font-weight: 600;
@@ -329,7 +329,7 @@ onUnmounted(() => {
 .kw-btn.primary {
   background: linear-gradient(135deg, var(--primary), #00c8d4);
   border-color: var(--primary);
-  color: #020c12;
+  color: var(--btn-primary-text);
   box-shadow: 0 4px 16px rgba(0,212,255,0.3);
 }
 .kw-btn.primary:hover { background: linear-gradient(135deg, var(--secondary), var(--primary)); box-shadow: 0 6px 24px rgba(0,212,255,0.45); transform: translateY(-1px); }
@@ -359,16 +359,16 @@ onUnmounted(() => {
   gap: 16px;
   padding: 18px 24px;
   cursor: pointer;
-  background: rgba(0,212,255,0.03);
+  background: var(--tint-bg);
   transition: background 0.2s;
   user-select: none;
 }
-.module-header:hover { background: rgba(0,212,255,0.07); }
+.module-header:hover { background: var(--hover-bg); }
 .module-icon-wrap {
   width: 48px;
   height: 48px;
   border-radius: 14px;
-  background: rgba(0,212,255,0.08);
+  background: var(--hover-bg);
   border: 1.5px solid rgba(0,212,255,0.2);
   display: flex;
   align-items: center;
@@ -393,7 +393,7 @@ onUnmounted(() => {
   padding: 3px 10px;
   border-radius: 999px;
   background: rgba(0,212,255,0.1);
-  border: 1px solid rgba(0,212,255,0.2);
+  border: 1px solid var(--tint-border);
   color: var(--card-color, var(--primary));
 }
 .module-abnormal-badge {
@@ -411,7 +411,7 @@ onUnmounted(() => {
 
 /* ── 模块内容 ─────────────────────────── */
 .module-body {
-  border-top: 1px solid rgba(0,212,255,0.08);
+  border-top: 1px solid var(--tint-border);
   animation: slideDown 0.2s ease-out;
 }
 @keyframes slideDown { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
@@ -421,8 +421,8 @@ onUnmounted(() => {
 .ft-thead {
   display: flex;
   padding: 8px 24px;
-  background: rgba(0,212,255,0.04);
-  border-bottom: 1px solid rgba(0,212,255,0.08);
+  background: var(--tint-bg);
+  border-bottom: 1px solid var(--tint-border);
 }
 .ft-th {
   font-size: 11px;
@@ -435,11 +435,11 @@ onUnmounted(() => {
 .ft-row {
   display: flex;
   padding: 10px 24px;
-  border-bottom: 1px solid rgba(0,212,255,0.04);
+  border-bottom: 1px solid var(--tint-border);
   transition: background 0.15s;
 }
-.ft-row:hover { background: rgba(0,212,255,0.04); }
-.ft-row.alt { background: rgba(0,212,255,0.02); }
+.ft-row:hover { background: var(--tint-bg); }
+.ft-row.alt { background: var(--tint-bg); }
 .ft-key {
   width: 180px;
   flex-shrink: 0;
@@ -472,7 +472,7 @@ onUnmounted(() => {
 .ai-modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0,0,0,0.7);
+  background: var(--overlay-bg);
   z-index: 1000;
   display: flex;
   align-items: center;
@@ -495,7 +495,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   padding: 20px 24px;
-  border-bottom: 1px solid rgba(0,212,255,0.15);
+  border-bottom: 1px solid var(--tint-border);
 }
 .ai-modal-title {
   display: flex;
@@ -513,8 +513,8 @@ onUnmounted(() => {
   width: 34px;
   height: 34px;
   border-radius: 8px;
-  background: rgba(255,255,255,0.06);
-  border: 1px solid rgba(0,212,255,0.15);
+  background: var(--hover-bg);
+  border: 1px solid var(--tint-border);
   color: var(--text-secondary);
   cursor: pointer;
   display: flex;
@@ -630,7 +630,7 @@ onUnmounted(() => {
   top: 28px;
   width: 1px;
   height: calc(100% - 20px);
-  background: rgba(255,255,255,0.06);
+  background: var(--hover-bg);
   z-index: 0;
 }
 

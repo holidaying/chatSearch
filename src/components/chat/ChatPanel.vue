@@ -241,9 +241,8 @@ function loadMore() {
 async function onModelChange(v) {
   await chooseModel(v)
   const hit = modelChoices.value.find((m) => m.value === v)
-  if (!v) toast('已切回' + (isRemote.value ? '后端网关默认模型' : '本地演示模型'))
-  else if (hit && hit.ready === false) toast(`已选用「${hit.label}」，请在右上角头像菜单「设置大模型」中填写 API Key`)
-  else toast(`已切换到模型「${hit?.label || v}」，下一条消息起直连生效`)
+  if (hit && hit.ready === false) toast(`已选用「${hit.label}」，请在右上角头像菜单「设置大模型」中填写 API Key`)
+  else toast(`已切换到模型「${hit?.label || v}」，下一条消息起生效`)
 }
 
 /**
@@ -270,20 +269,20 @@ onMounted(() => { ensureAgents() })
 <style scoped>
 .panel {
   flex: 1; min-width: 0; display: flex; flex-direction: column;
-  background: rgba(8, 12, 24, 0.66);
-  border: 1px solid rgba(0, 212, 255, 0.16); border-radius: 14px;
+  background: var(--surface-bg);
+  border: 1px solid var(--tint-border); border-radius: 14px;
   overflow: hidden; position: relative;
 }
 .head {
   display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 12px 18px; border-bottom: 1px solid rgba(0, 212, 255, 0.14);
-  background: rgba(6, 9, 18, 0.5);
+  padding: 12px 18px; border-bottom: 1px solid var(--tint-border);
+  background: var(--navbar-bg);
 }
 .left { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .a-icon {
   width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(0, 212, 255, 0.1); border: 1px solid rgba(0, 212, 255, 0.26); color: var(--primary);
+  background: rgba(0, 212, 255, 0.1); border: 1px solid var(--tint-border); color: var(--primary);
 }
 .a-icon :deep(svg) { width: 18px; height: 18px; }
 .a-meta { min-width: 0; }
@@ -307,7 +306,7 @@ onMounted(() => { ensureAgents() })
 .icon-btn {
   width: 32px; height: 32px; border-radius: 9px; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(0, 212, 255, 0.07); border: 1px solid rgba(0, 212, 255, 0.22);
+  background: var(--hover-bg); border: 1px solid var(--tint-border);
   color: var(--text-secondary); transition: all 0.22s;
 }
 .icon-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); background: rgba(255, 107, 53, 0.12); }
@@ -329,14 +328,14 @@ onMounted(() => { ensureAgents() })
   padding: 8px 10px; border-radius: 9px; cursor: pointer; text-align: left;
   background: transparent; border: 1px solid transparent; color: inherit;
 }
-.mcp-item:hover { background: rgba(0, 212, 255, 0.08); border-color: rgba(0, 212, 255, 0.22); }
+.mcp-item:hover { background: var(--hover-bg); border-color: rgba(0, 212, 255, 0.22); }
 .mcp-name { font-size: 13px; color: var(--text-primary); }
 .mcp-item small { font-size: 11.5px; color: var(--text-muted); }
 
 .stream-bar {
   display: flex; align-items: center; gap: 8px;
   padding: 6px 18px; font-size: 12px; color: var(--primary);
-  background: rgba(0, 212, 255, 0.06); border-top: 1px solid rgba(0, 212, 255, 0.14);
+  background: var(--hover-bg); border-top: 1px solid var(--tint-border);
 }
 .pulse {
   width: 7px; height: 7px; border-radius: 50%; background: var(--primary);
@@ -350,7 +349,7 @@ onMounted(() => { ensureAgents() })
 .toast {
   position: absolute; bottom: 96px; left: 50%; transform: translateX(-50%);
   padding: 9px 18px; border-radius: 999px; z-index: 40;
-  background: rgba(8, 14, 26, 0.96); border: 1px solid rgba(0, 255, 136, 0.36);
+  background: var(--card-bg); border: 1px solid rgba(0, 255, 136, 0.36);
   color: var(--secondary); font-size: 12.8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
 }
 .toast-enter-active, .toast-leave-active { transition: all 0.24s ease; }

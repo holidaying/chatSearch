@@ -203,7 +203,7 @@ function onImgError(e) {
 @keyframes bubble-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .bubble.tool {
   max-width: 820px; padding: 14px 16px;
-  background: var(--card-bg); border: 1px solid rgba(0, 212, 255, 0.22);
+  background: var(--card-bg); border: 1px solid var(--tint-border);
   border-radius: 4px 14px 14px 14px;
 }
 
@@ -212,7 +212,7 @@ function onImgError(e) {
 .avatar {
   flex-shrink: 0; width: 34px; height: 34px; border-radius: 10px;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(0, 212, 255, 0.12); border: 1px solid rgba(0, 212, 255, 0.28); color: var(--primary);
+  background: var(--hover-bg); border: 1px solid var(--tint-border); color: var(--primary);
 }
 .bubble.user .avatar { background: rgba(255, 107, 53, 0.12); border-color: rgba(255, 107, 53, 0.3); color: var(--accent); }
 .bot-icon { display: flex; }
@@ -232,7 +232,7 @@ function onImgError(e) {
 
 .card {
   padding: 12px 15px; border-radius: 12px;
-  background: var(--card-bg); border: 1px solid rgba(0, 212, 255, 0.16);
+  background: var(--card-bg); border: 1px solid var(--tint-border);
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28);
 }
 .bubble.user .card {
@@ -244,13 +244,13 @@ function onImgError(e) {
 
 .tool-box {
   border: 1px solid var(--border-glow); border-radius: 10px;
-  background: rgba(0, 212, 255, 0.05); padding: 9px 11px;
+  background: var(--tint-bg); padding: 9px 11px;
 }
 .tool-line {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0;
   font-size: 12px; color: var(--text-muted);
 }
-.tool-line code { padding: 1px 6px; border-radius: 5px; background: rgba(0, 212, 255, 0.12); color: var(--primary); font-size: 12px; }
+.tool-line code { padding: 1px 6px; border-radius: 5px; background: var(--hover-bg); color: var(--primary); font-size: 12px; }
 .tool-args { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); word-break: break-all; }
 .tool-out {
   margin: 6px 0 0; max-height: 320px; overflow: auto;
@@ -264,7 +264,7 @@ function onImgError(e) {
   background: rgba(108, 92, 231, 0.07);
 }
 .calls-title { margin: 0 0 4px; font-size: 12px; color: var(--secondary); letter-spacing: 0.5px; }
-.call + .call { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(0, 212, 255, 0.12); }
+.call + .call { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--tint-border); }
 .call.fail .tool-line code { background: rgba(255, 71, 87, 0.14); color: var(--error); }
 .call-state {
   padding: 1px 6px; border-radius: 5px; font-size: 11px;
@@ -284,14 +284,14 @@ function onImgError(e) {
 .imgs.grid { display: grid; grid-template-columns: repeat(3, 96px); gap: 8px; }
 .img-cell {
   position: relative; display: block; padding: 0; cursor: zoom-in;
-  border-radius: 10px; overflow: hidden; border: 1px solid rgba(0, 212, 255, 0.22);
-  background: rgba(4, 8, 18, 0.6);
+  border-radius: 10px; overflow: hidden; border: 1px solid var(--tint-border);
+  background: var(--surface-bg);
 }
 .img-cell img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .imgs.single .img-cell img { max-height: 300px; object-fit: contain; }
 .img-mask {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  background: rgba(2, 6, 14, 0.55); color: var(--primary); opacity: 0; transition: opacity 0.2s;
+  background: var(--overlay-bg); color: var(--primary); opacity: 0; transition: opacity 0.2s;
 }
 .img-cell:hover .img-mask { opacity: 1; }
 
@@ -300,10 +300,10 @@ function onImgError(e) {
 .act {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 4px 10px; border-radius: 7px; cursor: pointer;
-  background: transparent; border: 1px solid rgba(0, 212, 255, 0.16);
+  background: transparent; border: 1px solid var(--tint-border);
   color: var(--text-muted); font-size: 11.8px; font-family: inherit; transition: all 0.2s;
 }
-.act:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.4); background: rgba(0, 212, 255, 0.08); }
+.act:hover { color: var(--primary); border-color: var(--primary); background: var(--hover-bg); }
 .act.warn { color: var(--accent); border-color: rgba(255, 107, 53, 0.3); }
 .act.warn:hover { background: rgba(255, 107, 53, 0.1); border-color: var(--accent); }
 </style>

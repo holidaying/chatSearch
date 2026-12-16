@@ -55,6 +55,17 @@ hljs.registerLanguage('plaintext', plaintext)
 // breaks: 聊天里单个换行应当换行，这是与文档写作最大的差异
 const marked = new Marked({ gfm: true, breaks: true, headerIds: false, mangle: false })
 
+/**
+ * ==高亮== → <mark>（marked 不支持该语法，解析前预处理）。
+ * 按「围栏代码 / 行内代码」切分，只改写正文部分，避免破坏代码内容。
+ */
+function highlightToMark(src) {
+  const parts = String(src || '').split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+  return parts
+    .map((p, i) => (i % 2 === 1 ? p : p.replace(/==([^=\n]{1,200}?)==/g, '<mark>$1</mark>')))
+    .join('')
+}
+
 /** 语言别名 → 展示名 */
 const LANG_LABELS = {
   js: 'JavaScript', javascript: 'JavaScript',
@@ -120,7 +131,7 @@ export function renderMarkdown(src) {
   ensurePurifyHooks()
   let html = ''
   try {
-    html = marked.parse(raw)
+    html = marked.parse(highlightToMark(raw))
   } catch (e) {
     console.warn('[markdown] 解析失败，降级为纯文本:', e)
     html = escapeHtml(raw).replace(/\n/g, '<br>')

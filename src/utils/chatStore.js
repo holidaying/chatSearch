@@ -35,20 +35,20 @@ export const CHAT_KEYS = {
 }
 
 export const DEFAULT_SETTINGS = {
-  /** 'local' = IndexedDB 模拟入库；'remote' = 走 requestXxx 真实接口 */
-  dataMode: 'local',
-  chatApiUrl: '',
-  agentApiUrl: '',
-  /** 中枢管理系统地址（业务智能体来源），默认走 vite dev proxy 的 /hub-api */
-  hubApiUrl: '',
   thinkingDefault: true,
   model: 'local-demo',
-  /** 当前选中的自定义模型 ID；空串 = 使用内置演示 / 后端接口默认模型 */
+  /** 当前选中的自定义模型 ID（须为已启用的模型；加载时为空会自动回落到第一个可用模型） */
   modelId: '',
   /** 融合查询绑定的 Dify 工作流模型 ID；空串 = 不启用（走演示数据） */
   difyQueryWorkflowId: '',
   /** MCP 工具调用时自动注入的 agent_access_token；空串 = 不注入（由服务端 injectDefaults 兜底） */
-  mcpAgentAccessToken: ''
+  mcpAgentAccessToken: '',
+  /**
+   * 语音输入识别路线：browser = 浏览器 Web Speech API（流式出字，需浏览器可达厂商云端）；
+   * backend = 内网录音转写（MediaRecorder → agent-server /asr → 内网 whisper 服务）。
+   * 浏览器模式下识别服务不可达时会当次自动降级到后端识别并提示，但不改变用户的显式选择。
+   */
+  voiceAsrMode: 'browser'
 }
 
 let idSeq = 0
@@ -123,7 +123,13 @@ export async function gcOrphanBuckets() {
 
 export async function loadSettings() {
   const saved = await idbGet(CHAT_KEYS.settings)
-  return { ...DEFAULT_SETTINGS, ...(saved && typeof saved === 'object' ? saved : {}) }
+  const merged = { ...DEFAULT_SETTINGS, ...(saved && typeof saved === 'object' ? saved : {}) }
+  // 数据源已固定为后端，剔除历史遗留的本地/远程切换与接口地址字段
+  delete merged.dataMode
+  delete merged.chatApiUrl
+  delete merged.agentApiUrl
+  delete merged.hubApiUrl
+  return merged
 }
 
 export async function saveSettings(patch) {
@@ -132,8 +138,6 @@ export async function saveSettings(patch) {
   const ok = await idbSet(CHAT_KEYS.settings, next)
   // 与 archive 的 archive_api_url 保持同一心智，便于跨页面读取
   try {
-    if (next.chatApiUrl) localStorage.setItem('chat_api_url', next.chatApiUrl)
-    if (next.agentApiUrl) localStorage.setItem('agent_api_url', next.agentApiUrl)
     // Dify 融合查询工作流绑定：允许解绑（写空串），查询页跨页面读取
     if (next.difyQueryWorkflowId !== undefined) {
       localStorage.setItem('dify_query_workflow_id', next.difyQueryWorkflowId || '')
@@ -142,6 +146,17 @@ export async function saveSettings(patch) {
     // 由轨迹页配置面板写入，避免与这里的 settings 快照互相覆盖。
   } catch (e) {
     console.warn('[chatStore] 写入 localStorage 失败:', e)
+  }
+  // 个性化偏好入库（按登录用户，跨设备跟随账号）：与 themeMode 合成一包 PUT；失败仅告警不打断主流程
+  try {
+    import('@/api/userPrefs').then(async ({ requestSaveUserPrefs, hasAuthForPrefs }) => {
+      if (!hasAuthForPrefs()) return
+      const { getThemeMode } = await import('@/utils/theme')
+      const res = await requestSaveUserPrefs({ themeMode: getThemeMode(), chatSettings: next })
+      if (!res.ok) console.warn('[chatStore] 个性化偏好入库失败:', res.error)
+    }).catch((e) => { console.warn('[chatStore] 个性化偏好入库异常:', e) })
+  } catch (e) {
+    console.warn('[chatStore] 个性化偏好入库异常:', e)
   }
   return ok ? next : cur
 }

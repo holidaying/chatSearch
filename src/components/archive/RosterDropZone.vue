@@ -74,16 +74,16 @@ function onDrop(e) {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 10px; min-height: 190px; padding: 26px 20px; cursor: pointer;
   border: 2px dashed rgba(0, 212, 255, 0.3); border-radius: 14px;
-  background: rgba(0, 212, 255, 0.03);
+  background: var(--tint-bg);
   transition: all 0.25s;
 }
-.drop-zone:hover { border-color: var(--primary); background: rgba(0, 212, 255, 0.07); }
+.drop-zone:hover { border-color: var(--primary); background: var(--hover-bg); }
 .drop-zone.dragging { border-color: var(--secondary); background: rgba(0, 255, 136, 0.08); box-shadow: 0 0 24px rgba(0,255,136,0.15); }
 .drop-zone.has-file { border-style: solid; border-color: rgba(0, 255, 136, 0.4); background: rgba(0, 255, 136, 0.04); }
 .file-input { display: none; }
 .dz-icon {
   width: 62px; height: 62px; border-radius: 16px;
-  background: rgba(0, 212, 255, 0.08); border: 1.5px solid rgba(0, 212, 255, 0.2);
+  background: var(--hover-bg); border: 1.5px solid rgba(0, 212, 255, 0.2);
   display: flex; align-items: center; justify-content: center; color: var(--primary);
 }
 .dz-icon.ok { background: rgba(0, 255, 136, 0.08); border-color: rgba(0, 255, 136, 0.25); color: var(--secondary); }

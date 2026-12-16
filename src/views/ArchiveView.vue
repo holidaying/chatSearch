@@ -332,8 +332,8 @@ onUnmounted(() => {
 
 /* ── 通用面板 ─────────────────────────── */
 .panel {
-  background: rgba(8, 11, 22, 0.85);
-  border: 1px solid rgba(0, 212, 255, 0.18);
+  background: var(--card-bg);
+  border: 1px solid var(--tint-border);
   border-radius: 16px;
   backdrop-filter: blur(16px);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
@@ -341,7 +341,7 @@ onUnmounted(() => {
 }
 .panel-header {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 16px 22px; border-bottom: 1px solid rgba(0, 212, 255, 0.1);
+  padding: 16px 22px; border-bottom: 1px solid var(--tint-border);
 }
 .panel-title { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; color: var(--primary); }
 .panel-count {
@@ -381,7 +381,7 @@ onUnmounted(() => {
   display: inline-flex; align-items: center; gap: 8px;
   padding: 10px 22px; border-radius: 10px; border: none;
   background: linear-gradient(135deg, var(--primary), #00c8d4);
-  color: #020c12; font-size: 14px; font-weight: 800; cursor: pointer;
+  color: var(--btn-primary-text); font-size: 14px; font-weight: 800; cursor: pointer;
   transition: all 0.25s; font-family: inherit; letter-spacing: 1px;
   box-shadow: 0 4px 16px rgba(0, 212, 255, 0.3);
 }
@@ -400,7 +400,7 @@ onUnmounted(() => {
 /* ── 大模型研判 ───────────────────────── */
 .analysis {
   margin-top: 6px; padding: 14px; border-radius: 12px;
-  background: rgba(0, 212, 255, 0.04); border: 1px solid rgba(0, 212, 255, 0.18);
+  background: var(--tint-bg); border: 1px solid var(--tint-border);
 }
 .an-head { display: flex; align-items: center; gap: 10px; }
 .an-title { margin: 0; font-size: 13.5px; font-weight: 700; color: var(--primary); }
@@ -412,7 +412,7 @@ onUnmounted(() => {
   color: var(--text-secondary); background: transparent; border: 1px solid rgba(255, 255, 255, 0.16);
 }
 .an-btn:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.45); background: rgba(0, 212, 255, 0.1); }
-.an-btn.primary { color: var(--primary); background: rgba(0, 212, 255, 0.14); border-color: rgba(0, 212, 255, 0.4); }
+.an-btn.primary { color: var(--primary); background: rgba(0, 212, 255, 0.14); border-color: var(--primary); }
 .an-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .an-body {
   margin: 12px 0 0; padding: 12px 14px; border-radius: 10px; max-height: 420px; overflow: auto;
@@ -425,7 +425,7 @@ onUnmounted(() => {
 /* ── 灯箱 ─────────────────────────────── */
 .lightbox {
   position: fixed; inset: 0; z-index: 2000;
-  background: rgba(2, 6, 14, 0.9); backdrop-filter: blur(8px);
+  background: var(--overlay-bg); backdrop-filter: blur(8px);
   display: flex; align-items: center; justify-content: center; padding: 40px;
   animation: fadeIn 0.2s ease;
 }
@@ -436,7 +436,7 @@ onUnmounted(() => {
 }
 .lightbox-img {
   max-width: 100%; max-height: 66vh; object-fit: contain;
-  border-radius: 14px; border: 1px solid rgba(0, 212, 255, 0.3);
+  border-radius: 14px; border: 1px solid var(--tint-border);
   box-shadow: 0 12px 48px rgba(0, 0, 0, 0.6);
 }
 .lightbox-img.placeholder { opacity: 0.6; border-style: dashed; }
@@ -446,7 +446,7 @@ onUnmounted(() => {
 .lm-row b { color: var(--primary); font-weight: 600; }
 .lightbox-close {
   position: absolute; top: 24px; right: 24px; width: 40px; height: 40px; border-radius: 10px;
-  background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 107, 53, 0.3);
+  background: var(--hover-bg); border: 1px solid rgba(255, 107, 53, 0.3);
   color: #FF6B35; cursor: pointer; display: flex; align-items: center; justify-content: center;
   transition: all 0.2s;
 }
@@ -454,8 +454,8 @@ onUnmounted(() => {
 
 /* ── 通用 ─────────────────────────────── */
 .flex-center { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
-.mini-spinner { width: 14px; height: 14px; border: 2px solid rgba(0, 212, 255, 0.3); border-top-color: var(--primary); border-radius: 50%; animation: spin 0.7s linear infinite; }
-.mini-spinner.dark { border-color: rgba(2, 12, 18, 0.3); border-top-color: #020c12; }
+.mini-spinner { width: 14px; height: 14px; border: 2px solid var(--tint-border); border-top-color: var(--primary); border-radius: 50%; animation: spin 0.7s linear infinite; }
+.mini-spinner.dark { border-color: rgba(227, 244, 253, 0.35); border-top-color: var(--btn-primary-text); }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 900px) {

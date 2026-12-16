@@ -151,11 +151,11 @@ onMounted(async () => {
 .side-expand {
   width: 30px; align-self: stretch; flex-shrink: 0; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(8, 12, 24, 0.66);
-  border: 1px solid rgba(0, 212, 255, 0.16); border-radius: 14px;
+  background: var(--surface-bg);
+  border: 1px solid var(--tint-border); border-radius: 14px;
   color: var(--text-muted); transition: all 0.2s;
 }
-.side-expand:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.42); background: rgba(0, 212, 255, 0.08); }
+.side-expand:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.42); background: var(--hover-bg); }
 
 .content-wrapper {
   flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px;

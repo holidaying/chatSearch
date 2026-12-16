@@ -164,7 +164,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 <style scoped>
 .lightbox {
   position: fixed; inset: 0; z-index: 2400;
-  background: rgba(2, 6, 14, 0.93); backdrop-filter: blur(10px);
+  background: var(--overlay-bg); backdrop-filter: blur(10px);
   display: flex; align-items: center; justify-content: center;
   padding: 64px 72px 96px;
 }
@@ -174,7 +174,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 }
 .lb-img {
   max-width: 100%; max-height: 78vh; object-fit: contain;
-  border-radius: 14px; border: 1px solid rgba(0, 212, 255, 0.28);
+  border-radius: 14px; border: 1px solid var(--tint-border);
   box-shadow: 0 16px 60px rgba(0, 0, 0, 0.65);
   transition: transform 0.18s ease; cursor: zoom-in;
 }
@@ -194,8 +194,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   position: absolute; z-index: 2;
   display: flex; align-items: center; justify-content: center;
   width: 42px; height: 42px; border-radius: 11px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(0, 212, 255, 0.22);
+  background: var(--hover-bg);
+  border: 1px solid var(--tint-border);
   color: var(--text-secondary); cursor: pointer; transition: all 0.2s;
 }
 .lb-btn:hover { background: rgba(0, 212, 255, 0.14); color: var(--primary); border-color: var(--primary); }
@@ -208,9 +208,9 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   position: absolute; bottom: 26px; left: 50%; transform: translateX(-50%);
   display: flex; align-items: center; gap: 22px;
   padding: 10px 18px; border-radius: 999px;
-  background: rgba(8, 14, 26, 0.94);
-  border: 1px solid rgba(0, 212, 255, 0.22);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  background: var(--card-bg);
+  border: 1px solid var(--tint-border);
+  box-shadow: var(--shadow-md);
   max-width: 90vw;
 }
 .lb-info { display: flex; align-items: center; gap: 12px; min-width: 0; }

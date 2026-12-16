@@ -284,8 +284,8 @@ onMounted(async () => {
   box-sizing: border-box; position: relative; z-index: 1;
 }
 .panel {
-  background: rgba(8, 11, 22, 0.85);
-  border: 1px solid rgba(0, 212, 255, 0.18);
+  background: var(--card-bg);
+  border: 1px solid var(--tint-border);
   border-radius: 16px;
   backdrop-filter: blur(16px);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
@@ -296,7 +296,7 @@ onMounted(async () => {
 .search {
   display: flex; align-items: center; gap: 8px; min-width: 300px; flex: 1;
   height: 38px; padding: 0 12px; border-radius: 10px;
-  background: rgba(4, 8, 18, 0.6); border: 1px solid rgba(0, 212, 255, 0.18); color: var(--text-muted);
+  background: var(--surface-bg); border: 1px solid var(--tint-border); color: var(--text-muted);
 }
 .search:focus-within { border-color: var(--primary); color: var(--primary); }
 .search input {
@@ -309,14 +309,13 @@ onMounted(async () => {
 .cats { display: flex; gap: 7px; flex-wrap: wrap; }
 .cat {
   padding: 6px 13px; border-radius: 999px; cursor: pointer;
-  background: transparent; border: 1px solid rgba(0, 212, 255, 0.2);
+  background: transparent; border: 1px solid var(--tint-border);
   color: var(--text-secondary); font-family: inherit; font-size: 12.5px; transition: all 0.2s;
 }
-.cat:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.5); }
+.cat:hover { color: var(--primary); border-color: var(--primary); }
 .cat.on {
-  color: #04101c; font-weight: 600;
-  background: linear-gradient(135deg, var(--primary), var(--secondary));
-  border-color: transparent;
+  color: var(--primary); font-weight: 600;
+  background: var(--tint-bg); border-color: var(--primary);
 }
 .tail { margin-left: auto; display: flex; align-items: center; gap: 14px; }
 .stat { font-size: 12.5px; color: var(--text-muted); white-space: nowrap; }
@@ -324,7 +323,7 @@ onMounted(async () => {
 .mgr-btn {
   display: inline-flex; align-items: center; gap: 6px;
   height: 32px; padding: 0 14px; border-radius: 9px; cursor: pointer;
-  background: rgba(0, 212, 255, 0.08); border: 1px solid rgba(0, 212, 255, 0.3);
+  background: var(--hover-bg); border: 1px solid var(--tint-border);
   color: var(--primary); font-family: inherit; font-size: 12.8px; transition: all 0.2s;
 }
 .mgr-btn:hover { background: rgba(0, 212, 255, 0.16); border-color: var(--primary); color: #9DE8FF; }
@@ -338,10 +337,10 @@ onMounted(async () => {
 /* 分组：通用 / 业务，各组标题下挂自己的卡片列表 */
 .group + .group { margin-top: 24px; }
 .g-head { display: flex; align-items: baseline; gap: 9px; margin: 0 0 12px; }
-.g-title { margin: 0; font-size: 14px; font-weight: 600; color: #E6EDF7; letter-spacing: .4px; }
+.g-title { margin: 0; font-size: 15px; font-weight: 700; color: var(--text-primary); letter-spacing: .4px; }
 .g-count {
-  font-size: 11px; padding: 1px 7px; border-radius: 999px;
-  background: rgba(76, 141, 255, .14); color: #8FB8FF; border: 1px solid rgba(76, 141, 255, .28);
+  font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 999px;
+  background: rgba(76, 141, 255, .16); color: #2f6fe4; border: 1px solid rgba(76, 141, 255, .38);
 }
 .g-tip { margin: 0; font-size: 11.5px; color: #6F829C; }
 .g-empty {
@@ -353,7 +352,7 @@ onMounted(async () => {
 .skel { height: 176px; border-radius: 14px; }
 .card {
   position: relative; padding: 18px; border-radius: 14px; cursor: pointer;
-  background: rgba(8, 11, 22, 0.85); border: 1px solid rgba(0, 212, 255, 0.18);
+  background: var(--card-bg); border: 1px solid var(--tint-border);
   backdrop-filter: blur(12px); transition: all 0.25s; overflow: hidden;
   display: flex; flex-direction: column; gap: 11px;
   animation: fade-in-up 0.35s ease both;
@@ -374,7 +373,7 @@ onMounted(async () => {
 .c-icon {
   width: 42px; height: 42px; border-radius: 12px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(0, 212, 255, 0.1); border: 1px solid rgba(0, 212, 255, 0.26); color: var(--primary);
+  background: rgba(0, 212, 255, 0.1); border: 1px solid var(--tint-border); color: var(--primary);
 }
 .c-icon :deep(svg) { width: 21px; height: 21px; }
 .card:hover .c-icon { color: var(--secondary); border-color: rgba(0, 255, 136, 0.4); background: rgba(0, 255, 136, 0.1); }
@@ -390,7 +389,7 @@ onMounted(async () => {
   position: absolute; top: 18px; right: 18px; z-index: 1;
   display: inline-flex; align-items: center; gap: 5px;
   padding-left: 26px; font-size: 12px; color: var(--primary);
-  background: linear-gradient(90deg, transparent, rgba(8, 11, 22, 0.92) 42%);
+  background: linear-gradient(90deg, transparent, var(--card-bg) 42%);
   opacity: 0; transform: translateX(-6px); transition: all 0.25s; pointer-events: none;
 }
 /* 业务智能体的 Dify 接入入口独占一行，已绑定时高亮 */
@@ -399,7 +398,7 @@ onMounted(async () => {
 .c-go {
   display: inline-flex; align-items: center; gap: 5px;
   height: 28px; padding: 0 12px; border-radius: 8px; cursor: pointer;
-  background: rgba(0, 212, 255, 0.14); border: 1px solid rgba(0, 212, 255, 0.4);
+  background: rgba(0, 212, 255, 0.14); border: 1px solid var(--tint-border);
   color: var(--primary); font-family: inherit; font-size: 12px; font-weight: 500;
   transition: all 0.2s;
 }
@@ -424,7 +423,7 @@ onMounted(async () => {
 .c-foot { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 4px; }
 .cap {
   font-size: 10.8px; padding: 2px 8px; border-radius: 999px;
-  background: rgba(0, 212, 255, 0.08); border: 1px solid rgba(0, 212, 255, 0.2); color: var(--text-secondary);
+  background: var(--hover-bg); border: 1px solid var(--tint-border); color: var(--text-secondary);
 }
 .cap.think { color: var(--secondary); border-color: rgba(0, 255, 136, 0.32); background: rgba(0, 255, 136, 0.09); }
 .cap.vision { color: #B388FF; border-color: rgba(179, 136, 255, 0.32); background: rgba(179, 136, 255, 0.1); }
@@ -438,7 +437,7 @@ onMounted(async () => {
 .page-toast {
   position: fixed; bottom: 34px; left: 50%; transform: translateX(-50%); z-index: 2300;
   padding: 10px 20px; border-radius: 999px;
-  background: rgba(8, 14, 26, 0.96); border: 1px solid rgba(0, 255, 136, 0.36);
+  background: var(--card-bg); border: 1px solid rgba(0, 255, 136, 0.36);
   color: var(--secondary); font-size: 12.8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
 }
 .toast-enter-active, .toast-leave-active { transition: all 0.24s ease; }
@@ -446,13 +445,13 @@ onMounted(async () => {
 
 .empty {
   padding: 62px 20px; text-align: center; color: var(--text-muted);
-  background: rgba(8, 11, 22, 0.6); border: 1px dashed rgba(0, 212, 255, 0.22); border-radius: 16px;
+  background: var(--card-bg); border: 1px dashed rgba(0, 212, 255, 0.22); border-radius: 16px;
 }
-.empty svg { color: rgba(0, 212, 255, 0.4); }
+.empty svg { color: var(--primary); }
 .empty p { margin: 14px 0 18px; font-size: 13.5px; }
 .empty button {
   height: 32px; padding: 0 18px; border-radius: 9px; cursor: pointer;
-  background: transparent; border: 1px solid rgba(0, 212, 255, 0.3);
+  background: transparent; border: 1px solid var(--tint-border);
   color: var(--primary); font-family: inherit; font-size: 12.8px;
 }
 .empty button:hover { background: rgba(0, 212, 255, 0.1); }

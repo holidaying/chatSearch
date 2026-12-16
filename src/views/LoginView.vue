@@ -1,5 +1,6 @@
 <template>
-  <div class="login-page">
+  <!-- data-theme='dark'：登录页在任何主题下都保持深色视觉（子树级主题覆盖） -->
+  <div class="login-page" data-theme="dark">
     <!-- Particle Background -->
     <ParticleBackground />
 
@@ -129,7 +130,6 @@
 <script setup>
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { mockApi } from '@/data/mockData'
 import { hubLogin } from '@/api/hub'
 import ParticleBackground from '@/components/login/ParticleBackground.vue'
 import DecorationLayer from '@/components/login/DecorationLayer.vue'
@@ -157,18 +157,18 @@ const handleLogin = async () => {
   errorMsg.value = ''
 
   try {
-    await mockApi.login(formData.value.username, formData.value.password)
-
-    // 同步登录中枢换取 Admin-Token（业务智能体 / 技能管理依赖）。本页面账号是 mock 的、
-    // 与中枢不互通，因此用 api/hub.js 里的中枢默认账号，不传本页账号密码。
-    // 失败不阻塞进入系统，原因记入 sessionStorage，由对应页面在取数失败时一并提示。
-    try {
-      await hubLogin()
-    } catch (e) { /* hubLogin 内部不抛异常，这里只兜底 */ }
+    // 直接使用 dashboard（锋智中枢）的账号体系登录：输入的账号密码原样走
+    // /auth/login 校验，通过后换取 Admin-Token。业务智能体 / 技能 / 聊天等
+    // 页面复用同一 token，无需二次登录。
+    const res = await hubLogin(formData.value.username, formData.value.password)
+    if (!res.ok) {
+      errorMsg.value = res.error || '登录失败，请检查账号密码'
+      return
+    }
 
     localStorage.setItem('isLoggedIn', 'true')
     localStorage.setItem('username', formData.value.username)
-    router.push('/query')
+    router.push('/chat')
   } catch (error) {    errorMsg.value = error.message || '登录失败，请检查账号密码'
   } finally {
     loading.value = false
@@ -266,15 +266,15 @@ const handleLogin = async () => {
   align-items: center;
   gap: 10px;
   padding: 10px 14px;
-  background: rgba(0, 212, 255, 0.04);
-  border: 1px solid rgba(0, 212, 255, 0.12);
+  background: var(--tint-bg);
+  border: 1px solid var(--tint-border);
   border-radius: 8px;
   transition: border-color 0.3s, background 0.3s;
 }
 
 .highlight-card:hover {
-  border-color: rgba(0, 212, 255, 0.3);
-  background: rgba(0, 212, 255, 0.07);
+  border-color: var(--primary);
+  background: var(--hover-bg);
 }
 
 .highlight-icon {
@@ -387,14 +387,17 @@ const handleLogin = async () => {
   animation: shake 0.5s ease;
 }
 
-/* ============ 表单层：提交按钮 ============ */
+/* ============ 表单层：提交按钮（保留品牌渐变底，文字浅白提升可读性） ============ */
 .login-btn {
   height: 50px;
   font-size: 16px;
   font-weight: 600;
   letter-spacing: 2px;
   margin-top: 8px;
+  color: var(--btn-primary-text);
+  text-shadow: 0 1px 2px rgba(4, 32, 54, 0.3);
 }
+.login-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
 .login-btn .btn-text {
   display: flex;
@@ -434,7 +437,7 @@ const handleLogin = async () => {
 .login-footer {
   margin-top: 32px;
   padding-top: 24px;
-  border-top: 1px solid rgba(0, 212, 255, 0.1);
+  border-top: 1px solid var(--tint-border);
 }
 
 .system-info {
@@ -464,7 +467,7 @@ const handleLogin = async () => {
   .login-card {
     flex: 1;
     border-radius: 16px;
-    border-left: 1px solid rgba(0, 212, 255, 0.1);
+    border-left: 1px solid var(--tint-border);
     padding: 40px 28px;
   }
 

@@ -167,7 +167,7 @@
               </svg>
               添加模型
             </button>
-            <p class="mm-tip">API Key 仅保存在当前浏览器的 IndexedDB 中，不会上传；正式环境建议改填自建后端代理地址。</p>
+            <p class="mm-tip">模型配置与 API Key 按登录账号保存在后端（agent-server），换设备登录自动恢复；本地缓存仅作后端不可用时的回落。</p>
           </footer>
         </section>
       </div>
@@ -327,36 +327,36 @@ function close() {
 <style scoped>
 .mm-mask {
   position: fixed; inset: 0; z-index: 2200;
-  background: rgba(2, 6, 14, 0.62); backdrop-filter: blur(3px);
+  background: var(--overlay-bg); backdrop-filter: blur(3px);
   display: flex; justify-content: flex-end; align-items: flex-start;
   padding: 66px 22px 22px;
 }
 .mm-panel {
   width: min(760px, 100%); max-height: calc(100vh - 100px);
   display: flex; flex-direction: column;
-  background: rgba(9, 14, 28, 0.985);
-  border: 1px solid rgba(0, 212, 255, 0.28); border-radius: 16px;
+  background: var(--card-bg);
+  border: 1px solid var(--tint-border); border-radius: 16px;
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(0, 212, 255, 0.06) inset;
   overflow: hidden;
 }
 
 .mm-head {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
-  padding: 15px 18px; border-bottom: 1px solid rgba(0, 212, 255, 0.16);
-  background: rgba(0, 212, 255, 0.05);
+  padding: 15px 18px; border-bottom: 1px solid var(--tint-border);
+  background: var(--tint-bg);
 }
 .mm-title { display: flex; gap: 11px; align-items: flex-start; }
 .mm-icon {
   width: 32px; height: 32px; border-radius: 9px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  color: var(--primary); background: rgba(0, 212, 255, 0.12); border: 1px solid rgba(0, 212, 255, 0.3);
+  color: var(--primary); background: var(--hover-bg); border: 1px solid var(--tint-border);
 }
 .mm-title h3 { margin: 0; font-size: 15.5px; color: var(--text-primary); }
 .mm-title p { margin: 3px 0 0; font-size: 12px; color: var(--text-muted); }
 .mm-x {
   width: 30px; height: 30px; border-radius: 8px; cursor: pointer; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  background: transparent; border: 1px solid rgba(0, 212, 255, 0.2); color: var(--text-secondary);
+  background: transparent; border: 1px solid var(--tint-border); color: var(--text-secondary);
 }
 .mm-x:hover { color: var(--accent); border-color: var(--accent); }
 
@@ -366,7 +366,7 @@ function close() {
 .mm-list { display: flex; flex-direction: column; gap: 10px; padding-bottom: 14px; }
 .mm-item {
   padding: 12px 14px; border-radius: 12px;
-  background: rgba(16, 24, 48, 0.6); border: 1px solid rgba(0, 212, 255, 0.16);
+  background: var(--tint-bg); border: 1px solid var(--tint-border);
   transition: all 0.2s;
 }
 .mm-item:hover { border-color: rgba(0, 212, 255, 0.36); }
@@ -376,7 +376,7 @@ function close() {
 .mm-name { font-size: 14px; font-weight: 600; color: var(--text-primary); }
 .mm-tag {
   font-size: 10.5px; padding: 2px 7px; border-radius: 5px; letter-spacing: 0.4px;
-  color: var(--primary); background: rgba(0, 212, 255, 0.12); border: 1px solid rgba(0, 212, 255, 0.3);
+  color: var(--primary); background: var(--hover-bg); border: 1px solid var(--tint-border);
 }
 .mm-tag.anthropic { color: var(--accent); background: rgba(255, 107, 53, 0.12); border-color: rgba(255, 107, 53, 0.34); }
 .mm-tag.dify-chat, .mm-tag.dify-workflow { color: #c4a1ff; background: rgba(150, 90, 255, 0.14); border-color: rgba(150, 90, 255, 0.36); }
@@ -394,19 +394,24 @@ function close() {
 
 .mm-btn {
   height: 26px; padding: 0 10px; border-radius: 7px; cursor: pointer;
-  background: rgba(0, 212, 255, 0.07); border: 1px solid rgba(0, 212, 255, 0.22);
+  background: var(--hover-bg); border: 1px solid var(--tint-border);
   color: var(--text-secondary); font-size: 12px; font-family: inherit; transition: all 0.18s;
   display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
 }
-.mm-btn:hover:not(:disabled) { color: var(--primary); border-color: rgba(0, 212, 255, 0.5); background: rgba(0, 212, 255, 0.14); }
+.mm-btn:hover:not(:disabled) { color: var(--primary); border-color: var(--primary); background: rgba(0, 212, 255, 0.14); }
 .mm-btn:disabled { opacity: 0.42; cursor: not-allowed; }
 .mm-btn.on { color: var(--secondary); border-color: rgba(0, 255, 136, 0.42); }
 .mm-btn.danger:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); background: rgba(255, 107, 53, 0.14); }
 .mm-btn.primary {
   background: linear-gradient(135deg, var(--primary), var(--secondary));
-  border: 0; color: #04101c; font-weight: 600;
+  border: 0; color: var(--btn-primary-text); font-weight: 600;
 }
-.mm-btn.primary:hover:not(:disabled) { color: #04101c; transform: translateY(-1px); }
+/* primary 悬停必须重新声明渐变底，否则会被上方通用 hover 的半透明背景覆盖成暗色 */
+.mm-btn.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--primary), var(--secondary));
+  color: var(--btn-primary-text); transform: translateY(-1px);
+  box-shadow: 0 4px 16px rgba(0, 212, 255, 0.4);
+}
 .mm-btn.ghost { background: transparent; }
 .mm-btn.wide { height: 34px; padding: 0 18px; font-size: 13px; }
 
@@ -417,7 +422,7 @@ function close() {
 .mm-f > span { font-size: 12px; color: var(--text-secondary); }
 .mm-i {
   height: 34px; padding: 0 10px; border-radius: 8px; outline: none;
-  background: rgba(4, 8, 18, 0.85); border: 1px solid rgba(0, 212, 255, 0.2);
+  background: var(--input-bg); border: 1px solid var(--tint-border);
   color: var(--text-primary); font-family: inherit; font-size: 13px; width: 100%;
 }
 .mm-i:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(0, 212, 255, 0.1); }
@@ -434,14 +439,14 @@ function close() {
   position: sticky; bottom: 0; z-index: 2;
   display: flex; justify-content: flex-end; gap: 9px;
   margin: 16px -18px 0; padding: 12px 18px 14px;
-  background: rgba(8, 12, 24, 0.97);
-  border-top: 1px solid rgba(0, 212, 255, 0.14);
+  background: var(--surface-bg);
+  border-top: 1px solid var(--tint-border);
 }
 .mm-foot .mm-btn { height: 34px; padding: 0 18px; font-size: 13px; }
 
 .mm-footbar {
-  padding: 12px 18px; border-top: 1px solid rgba(0, 212, 255, 0.14);
-  background: rgba(6, 9, 18, 0.6); display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 12px 18px; border-top: 1px solid var(--tint-border);
+  background: var(--navbar-bg); display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
 }
 .mm-tip { margin: 0; font-size: 11.5px; color: var(--text-muted); }
 

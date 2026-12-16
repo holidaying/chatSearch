@@ -52,6 +52,13 @@ const routes = [
     meta: { title: '报告模板' }
   },
   {
+    // 警情核查：MCP 拉警情 → Dify 工作流批量判定合法性 → 不合法数据导出 Excel
+    path: '/alarm-check',
+    name: 'AlarmCheck',
+    component: () => import('@/views/AlarmCheckView.vue'),
+    meta: { title: '警情核查' }
+  },
+  {
     // MCP 服务：配置增删改查 + 工具清单 / 注册文件拉取
     path: '/mcp',
     name: 'MCP',
@@ -69,7 +76,9 @@ const router = createRouter({
 })
 
 router.beforeEach((to, from, next) => {
-  const isAuthenticated = localStorage.getItem('isLoggedIn')
+  // 登录态 = isLoggedIn + dashboard 签发的 Admin-Token。
+  // 历史遗留的 mock 登录只有 isLoggedIn 没有 token，会被这里拦回登录页重新登录一次。
+  const isAuthenticated = localStorage.getItem('isLoggedIn') && localStorage.getItem('Admin-Token')
   if (to.path === '/login') {
     next()
   } else if (!isAuthenticated) {

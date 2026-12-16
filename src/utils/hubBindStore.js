@@ -1,12 +1,13 @@
 /**
- * 中枢业务智能体的「本地 Dify 绑定」存储层（IndexedDB）
+ * 中枢业务智能体的「Dify 绑定扩展」存储层 —— 后端 agent-server 真源（agent-binds 快照），IndexedDB 仅作回落缓存
  *
  * 为什么需要它：
  *   中枢「智能体管理」下发的业务智能体在本系统里是只读的（名称 / 提示词 / 标签都由中枢维护），
  *   而中枢自己的 AgentDialog 保存时会把 agent_info.config 整个覆盖成
  *   { chatUrl, requiredSkills, optionalSkills, concurrencyLimit }，
  *   既没有 Dify 入口，也会抹掉任何写在 config 里的 dify 键。
- *   所以业务智能体要接 Dify，只能在拉取后于本地合并一层绑定覆盖，不回写中枢。
+ *   所以业务智能体要接 Dify，只能在拉取后合并一层绑定覆盖（关联扩展），不回写中枢；
+ *   扩展数据按用户存 agent-server（chat_agent_bind 表），跨设备生效，IndexedDB 兜底。
  *
  * 数据形态：{ [中枢智能体ID]: Bind }
  *   Bind = { mode: 'model' | 'inline', difyModelId, apiBaseUrl, apiKey, appType, updatedAt }
@@ -18,6 +19,7 @@ import { reactive } from 'vue'
 import { idbGet, idbSet } from './idb'
 import { CHAT_KEYS } from './chatStore'
 import { APP_TYPES } from '@/api/agent'
+import { requestGetAgentBinds, requestSaveAgentBinds } from '@/api/agentExt'
 
 const str = (v, d = '') => (v === undefined || v === null ? d : String(v))
 
@@ -29,7 +31,8 @@ export const DEFAULT_SUMMARY_PROMPT = `你是情报分析助手。下面是一�
 1. 先用一句话给出结论；
 2. 再按「基本信息 / 关联线索 / 时间地点 / 风险提示」分点列出关键字段，没有的项不要写；
 3. 保留原始编号、数值与时间，不要编造、改写或推测事实；
-4. 只用中文纯文本，不要输出 JSON、字段名或代码块。`
+4. 核心数据（编号、数值、时间、风险等级等）用 **加粗** 标注，关键结论或高风险项用 ==高亮== 标注（导出 Word 报告时会呈现为红色加粗）；
+5. 除以上两种标记外保持中文纯文本，不要输出 JSON、字段名或代码块。`
 
 /** 结果整理配置：{ enabled, modelId, prompt }；未启用返回 null */
 function normalizePostProcess(raw) {
@@ -68,19 +71,39 @@ export function normalizeBind(raw) {
   }
 }
 
-/** 读取全部绑定（幂等，供应用启动 / 需要确保已加载的调用点使用） */
+/** 读取全部绑定（幂等）：后端快照优先，未存过(null)时读 IndexedDB 迁移上送，请求失败回落本地 */
 export async function loadBinds() {
   if (bindState.loaded) return bindState.map
-  const saved = await idbGet(CHAT_KEYS.hubBinds)
-  const map = {}
-  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
-    Object.keys(saved).forEach((id) => {
-      const b = normalizeBind(saved[id])
+  let map = null
+  let backendFailed = false
+  const res = await requestGetAgentBinds().catch(() => ({ ok: false }))
+  if (res.ok && res.binds) {
+    map = {}
+    Object.keys(res.binds).forEach((id) => {
+      const b = normalizeBind(res.binds[id])
       if (b && String(id).trim()) map[String(id).trim()] = b
     })
+  } else {
+    // 后端未存过(null) / 请求失败：回落 IndexedDB；后端可用且本地有数据时迁移上送
+    if (!res.ok) backendFailed = true
+    const saved = await idbGet(CHAT_KEYS.hubBinds)
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      map = {}
+      Object.keys(saved).forEach((id) => {
+        const b = normalizeBind(saved[id])
+        if (b && String(id).trim()) map[String(id).trim()] = b
+      })
+      if (res.ok && Object.keys(map).length) {
+        await requestSaveAgentBinds(map).catch(() => {})
+      }
+    } else if (res.ok) {
+      map = {}
+    }
   }
-  Object.keys(bindState.map).forEach((k) => delete bindState.map[k])
-  Object.assign(bindState.map, map)
+  if (map !== null || !backendFailed) {
+    Object.keys(bindState.map).forEach((k) => delete bindState.map[k])
+    Object.assign(bindState.map, map || {})
+  }
   bindState.loaded = true
   await persist()
   return bindState.map
@@ -102,11 +125,14 @@ export function ensureBindsLoaded() {
 let saving = null
 
 function persist() {
-  // 同一轮内的多次写入合并成一次落库，避免逐字段改动反复序列化
+  // 同一轮内的多次写入合并成一次落库；后端快照 + IndexedDB 回落缓存双写（缓存失败不阻塞）
   if (saving) return saving
   saving = Promise.resolve().then(async () => {
     saving = null
-    await idbSet(CHAT_KEYS.hubBinds, { ...bindState.map })
+    const snapshot = { ...bindState.map }
+    await idbSet(CHAT_KEYS.hubBinds, snapshot).catch(() => {})
+    const res = await requestSaveAgentBinds(snapshot).catch((e) => ({ ok: false, error: String(e?.message || e) }))
+    if (!res.ok) console.warn('[hubBindStore] 绑定扩展上送失败（本地已保存）:', res.error)
   })
   return saving
 }

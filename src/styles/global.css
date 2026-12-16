@@ -1,4 +1,4 @@
-:root {
+﻿:root {
   --primary: #00D4FF;
   --secondary: #00FF88;
   --accent: #FF6B35;
@@ -11,9 +11,98 @@
   --success: #00FF88;
   --error: #FF4757;
   --warning: #FFA502;
+  /* 青绿渐变主按钮（登录/添加模型/发送等）的文字色，亮暗主题统一与登录页一致 */
+  --btn-primary-text: #e3f4fd;
+  /* 面板/悬浮层常用色（各组件写死的暗色玻璃效果收敛为变量，供亮色主题整批覆盖） */
+  --hover-bg: rgba(0, 212, 255, 0.08);
+  --tint-bg: rgba(0, 212, 255, 0.05);
+  --tint-border: rgba(0, 212, 255, 0.2);
+  --code-bg: rgba(0, 0, 0, 0.35);
+  --navbar-bg: rgba(6, 9, 18, 0.98);
+  --surface-bg: rgba(10, 14, 26, 0.92);
+  --overlay-bg: rgba(0, 0, 0, 0.55);
+  --input-bg: rgba(0, 0, 0, 0.4);
+  --option-bg: #0a1120;
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 8px 30px rgba(0, 0, 0, 0.4);
   /* 统一导航栏高度：结果页浮层需在其下方起始，避免关键词栏被遮挡 */
   --nav-h: 56px;
 }
+
+/* ───────────────────────────────────────────────
+   暗色主题变量（显式块：支持任意子树通过 data-theme='dark' 强制暗色，
+   例如登录页在任何主题下都保持深色视觉）
+   ─────────────────────────────────────────────── */
+[data-theme='dark'] {
+  --primary: #00D4FF;
+  --secondary: #00FF88;
+  --accent: #FF6B35;
+  --background: #0a0e1a;
+  --card-bg: rgba(16, 24, 48, 0.85);
+  --border-glow: rgba(0, 212, 255, 0.3);
+  --text-primary: #FFFFFF;
+  --text-secondary: #B8D4EE;
+  --text-muted: #6A90B8;
+  --success: #00FF88;
+  --error: #FF4757;
+  --warning: #FFA502;
+  --hover-bg: rgba(0, 212, 255, 0.08);
+  --tint-bg: rgba(0, 212, 255, 0.05);
+  --tint-border: rgba(0, 212, 255, 0.2);
+  --code-bg: rgba(0, 0, 0, 0.35);
+  --navbar-bg: rgba(6, 9, 18, 0.98);
+  --surface-bg: rgba(10, 14, 26, 0.92);
+  --overlay-bg: rgba(0, 0, 0, 0.55);
+  --input-bg: rgba(0, 0, 0, 0.4);
+  --option-bg: #0a1120;
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 8px 30px rgba(0, 0, 0, 0.4);
+}
+
+/* ───────────────────────────────────────────────
+   亮色主题（参考 Trae Light / TDesign 淡色规范）：
+   - 结构色用中性灰（边框/底色），品牌蓝只做点缀 —— 避免满屏蓝 tint 发脏
+   - 主色加深保证白底文字对比度 ≥ 4.5:1
+   - 卡片纯白 + 浅灰投影，层级靠阴影不靠边框发光
+   ─────────────────────────────────────────────── */
+[data-theme='light'] {
+  --primary: #0067C4;
+  --secondary: #009A5E;
+  --accent: #D9480F;
+  --background: #f5f6f8;
+  --card-bg: #ffffff;
+  --border-glow: rgba(0, 103, 196, 0.25);
+  --text-primary: #1f2329;
+  --text-secondary: #4e5969;
+  --text-muted: #86909c;
+  --success: #009A5E;
+  --error: #D93026;
+  --warning: #C46705;
+  --hover-bg: rgba(31, 35, 41, 0.06);
+  --tint-bg: rgba(31, 35, 41, 0.035);
+  --tint-border: rgba(31, 35, 41, 0.14);
+  --code-bg: rgba(15, 23, 42, 0.06);
+  --navbar-bg: rgba(255, 255, 255, 0.92);
+  --surface-bg: #ffffff;
+  --overlay-bg: rgba(31, 35, 41, 0.45);
+  --input-bg: #f7f8fa;
+  --option-bg: #ffffff;
+  --shadow-sm: 0 1px 4px rgba(31, 35, 41, 0.1);
+  --shadow-md: 0 8px 24px rgba(31, 35, 41, 0.12);
+}
+
+/* 亮色主题下的全局元素适配（滚动条 / 选区 / 网格背景） */
+[data-theme='light'] ::-webkit-scrollbar-track { background: rgba(31, 35, 41, 0.06); }
+[data-theme='light'] ::-webkit-scrollbar-thumb { background: rgba(31, 35, 41, 0.25); }
+[data-theme='light'] ::-webkit-scrollbar-thumb:hover { background: rgba(31, 35, 41, 0.4); }
+[data-theme='light'] ::selection { background: rgba(0, 135, 212, 0.18); }
+[data-theme='light'] .grid-bg {
+  background-image:
+    linear-gradient(rgba(31, 35, 41, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(31, 35, 41, 0.045) 1px, transparent 1px);
+}
+/* 主题切换时背景平滑过渡，避免生硬跳变 */
+body { transition: background-color 0.25s ease, color 0.25s ease; }
 
 * {
   margin: 0;
@@ -228,7 +317,7 @@ body {
 
 .btn-primary {
   background: linear-gradient(135deg, var(--primary), #0099CC);
-  color: var(--background);
+  color: var(--btn-primary-text);
   box-shadow: 0 4px 20px rgba(0, 212, 255, 0.3);
 }
 

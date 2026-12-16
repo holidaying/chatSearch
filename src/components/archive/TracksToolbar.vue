@@ -64,10 +64,10 @@ defineEmits(['export-zip', 'export-xlsx', 'export-csv'])
 .filter-group { display: flex; gap: 8px; flex-wrap: wrap; }
 .filter-select, .filter-input {
   height: 36px; padding: 0 12px; border-radius: 9px;
-  background: rgba(0, 212, 255, 0.05); border: 1px solid rgba(0, 212, 255, 0.18);
+  background: var(--tint-bg); border: 1px solid var(--tint-border);
   color: var(--text-primary); font-size: 13px; font-family: inherit; transition: all 0.25s;
 }
-.filter-select option { background: #0a1120; color: var(--text-primary); }
+.filter-select option { background: var(--option-bg); color: var(--text-primary); }
 .filter-input { width: 200px; }
 .filter-select:focus, .filter-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 14px rgba(0, 212, 255, 0.18); }
 .filter-input::placeholder { color: var(--text-muted); }
@@ -76,7 +76,7 @@ defineEmits(['export-zip', 'export-xlsx', 'export-csv'])
 .export-btn {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 8px 16px; border-radius: 9px;
-  border: 1px solid rgba(0, 212, 255, 0.3); background: rgba(0, 212, 255, 0.08);
+  border: 1px solid var(--tint-border); background: var(--hover-bg);
   color: var(--text-secondary); font-size: 13px; font-weight: 600; cursor: pointer;
   transition: all 0.2s; font-family: inherit;
 }

@@ -118,22 +118,22 @@ function dismiss() {
 .av-mask {
   position: fixed; inset: 0; z-index: 2160;
   display: flex; align-items: center; justify-content: center;
-  padding: 24px; background: rgba(2, 5, 12, 0.72); backdrop-filter: blur(4px);
+  padding: 24px; background: var(--overlay-bg); backdrop-filter: blur(4px);
 }
 .av-panel {
   width: min(520px, 100%); display: flex; flex-direction: column;
-  background: rgba(8, 11, 22, 0.97);
-  border: 1px solid rgba(0, 212, 255, 0.22); border-radius: 16px;
+  background: var(--card-bg);
+  border: 1px solid var(--tint-border); border-radius: 16px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
 }
 .av-head {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
-  padding: 16px 18px 12px; border-bottom: 1px solid rgba(0, 212, 255, 0.12);
+  padding: 16px 18px 12px; border-bottom: 1px solid var(--tint-border);
 }
 .av-title { display: flex; gap: 11px; align-items: flex-start; }
 .av-icon {
   width: 32px; height: 32px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
-  color: var(--primary); background: rgba(0, 212, 255, 0.1); border: 1px solid rgba(0, 212, 255, 0.25);
+  color: var(--primary); background: rgba(0, 212, 255, 0.1); border: 1px solid var(--tint-border);
 }
 .av-title h3 { margin: 0; font-size: 14px; color: var(--text-primary); font-weight: 600; }
 .av-title p { margin: 3px 0 0; font-size: 11.8px; color: var(--text-muted); line-height: 1.55; }
@@ -147,7 +147,7 @@ function dismiss() {
 .av-f > span { font-size: 12.3px; color: var(--text-secondary); }
 .av-i {
   height: 34px; padding: 0 11px; border-radius: 8px; width: 100%; box-sizing: border-box;
-  background: rgba(4, 8, 18, 0.7); border: 1px solid rgba(0, 212, 255, 0.18);
+  background: var(--surface-bg); border: 1px solid var(--tint-border);
   color: var(--text-primary); font-family: inherit; font-size: 13px; outline: none;
 }
 .av-i:focus { border-color: var(--primary); }
@@ -157,8 +157,8 @@ select.av-i { appearance: none; cursor: pointer; }
 .av-empty { margin: 0; font-size: 12.5px; color: var(--text-muted); }
 .av-note {
   margin: 0; padding: 7px 10px; border-radius: 8px; font-size: 12px; line-height: 1.6;
-  color: var(--text-muted); background: rgba(0, 212, 255, 0.06);
-  border: 1px solid rgba(0, 212, 255, 0.18);
+  color: var(--text-muted); background: var(--hover-bg);
+  border: 1px solid var(--tint-border);
 }
 .av-note-i { display: inline-block; margin-right: 8px; color: var(--primary); font-family: 'JetBrains Mono', monospace; }
 .av-err {
@@ -170,15 +170,21 @@ select.av-i { appearance: none; cursor: pointer; }
 }
 .av-btn {
   padding: 7px 15px; border-radius: 8px; cursor: pointer; font-family: inherit; font-size: 12.6px;
-  background: rgba(0, 212, 255, 0.07); border: 1px solid rgba(0, 212, 255, 0.24); color: var(--text-secondary);
+  background: var(--hover-bg); border: 1px solid var(--tint-border); color: var(--text-secondary);
   transition: all 0.18s;
 }
-.av-btn:hover:not(:disabled) { color: var(--primary); border-color: rgba(0, 212, 255, 0.5); }
+.av-btn:hover:not(:disabled) { color: var(--primary); border-color: var(--primary); }
 .av-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .av-btn.ghost { background: transparent; }
 .av-btn.primary {
-  color: #04101c; font-weight: 600; border-color: transparent;
+  color: var(--btn-primary-text); font-weight: 600; border-color: transparent;
   background: linear-gradient(135deg, var(--primary), var(--secondary));
+}
+/* primary 悬停保持渐变底与浅色文字，避免被通用 hover 覆盖 */
+.av-btn.primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--primary), var(--secondary));
+  color: var(--btn-primary-text); transform: translateY(-1px);
+  box-shadow: 0 4px 16px rgba(0, 212, 255, 0.4);
 }
 
 .av-enter-active, .av-leave-active { transition: opacity 0.18s ease; }

@@ -56,7 +56,7 @@ defineEmits(['retry', 'use-mock'])
 .extract-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 44px 20px; text-align: center; }
 .ee-icon {
   width: 88px; height: 88px; border-radius: 22px;
-  background: rgba(0, 212, 255, 0.06); border: 1.5px solid rgba(0, 212, 255, 0.18);
+  background: var(--hover-bg); border: 1.5px solid rgba(0, 212, 255, 0.18);
   display: flex; align-items: center; justify-content: center; color: var(--primary);
   animation: breathe 3s ease-in-out infinite;
 }
@@ -70,11 +70,11 @@ defineEmits(['retry', 'use-mock'])
 .ee-actions { display: flex; gap: 10px; margin-top: 4px; }
 .ghost-btn {
   padding: 8px 18px; border-radius: 9px;
-  border: 1px solid rgba(0, 212, 255, 0.3); background: rgba(0, 212, 255, 0.07);
+  border: 1px solid var(--tint-border); background: var(--hover-bg);
   color: var(--primary); font-size: 13px; font-weight: 600; cursor: pointer;
   transition: all 0.25s; font-family: inherit;
 }
 .ghost-btn:hover { background: rgba(0, 212, 255, 0.16); box-shadow: 0 0 14px rgba(0, 212, 255, 0.2); }
-.progress-track { width: min(460px, 100%); height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); overflow: hidden; }
+.progress-track { width: min(460px, 100%); height: 6px; border-radius: 999px; background: var(--hover-bg); overflow: hidden; }
 .progress-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--primary), var(--secondary)); transition: width 0.4s ease; box-shadow: 0 0 12px rgba(0, 212, 255, 0.5); }
 </style>

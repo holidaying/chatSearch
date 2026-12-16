@@ -216,6 +216,9 @@ function inlineTo(node, ctx, fmt = {}) {
   if (tag === 'BR') return '<w:r><w:br/></w:r>'
 
   switch (tag) {
+    case 'MARK':
+      // ==高亮==：报告核心数据强调 → Word 里加粗 + 深红
+      return [...node.childNodes].map((c) => inlineTo(c, ctx, { ...fmt, bold: true, highlight: true })).join('')
     case 'STRONG':
     case 'B':
       return [...node.childNodes].map((c) => inlineTo(c, ctx, { ...fmt, bold: true })).join('')
@@ -246,7 +249,7 @@ function inlineTo(node, ctx, fmt = {}) {
   }
 }
 
-/** w:rPr 子元素有固定顺序：rStyle → rFonts → b → i → strike */
+/** w:rPr 子元素有固定顺序：rStyle → rFonts → b → i → strike → color */
 function mergeRPr(fmt) {
   const style = fmt.hyper ? 'Hyperlink' : fmt.code ? 'InlineCode' : ''
   let s = style ? `<w:rStyle w:val="${style}"/>` : ''
@@ -254,6 +257,7 @@ function mergeRPr(fmt) {
   if (fmt.bold) s += '<w:b/><w:bCs/>'
   if (fmt.italic) s += '<w:i/><w:iCs/>'
   if (fmt.strike) s += '<w:strike/>'
+  if (fmt.highlight) s += '<w:color w:val="C00000"/>'
   return s
 }
 

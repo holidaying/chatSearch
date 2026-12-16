@@ -84,7 +84,7 @@ onMounted(() => nextTick(paint))
 .md-body h1, .md-body h2, .md-body h3, .md-body h4 {
   margin: 18px 0 10px; font-weight: 700; color: var(--text-primary); line-height: 1.4;
 }
-.md-body h1 { font-size: 20px; padding-bottom: 6px; border-bottom: 1px solid rgba(0, 212, 255, 0.18); }
+.md-body h1 { font-size: 20px; padding-bottom: 6px; border-bottom: 1px solid var(--tint-border); }
 .md-body h2 { font-size: 17px; padding-left: 9px; border-left: 3px solid var(--primary); }
 .md-body h3 { font-size: 15.5px; }
 .md-body h4 { font-size: 14.5px; color: var(--text-secondary); }
@@ -95,14 +95,19 @@ onMounted(() => nextTick(paint))
 .md-body a:hover { color: var(--secondary); border-bottom-color: var(--secondary); }
 .md-body strong { color: var(--primary); font-weight: 700; }
 .md-body em { color: var(--text-secondary); }
-.md-body hr { border: 0; border-top: 1px solid rgba(0, 212, 255, 0.16); margin: 16px 0; }
+/* ==高亮== → mark：核心数据强调（暗色/亮色主题都走琥珀色警示调） */
+.md-body mark {
+  padding: 0 4px; border-radius: 4px; font-weight: 600;
+  color: var(--warning, #FFA502); background: rgba(255, 165, 2, 0.16);
+}
+.md-body hr { border: 0; border-top: 1px solid var(--tint-border); margin: 16px 0; }
 .md-body img {
   max-width: 100%; border-radius: 10px; margin: 8px 0; cursor: zoom-in;
-  border: 1px solid rgba(0, 212, 255, 0.2);
+  border: 1px solid var(--tint-border);
 }
 .md-body blockquote {
   margin: 10px 0; padding: 8px 14px;
-  background: rgba(0, 212, 255, 0.06);
+  background: var(--hover-bg);
   border-left: 3px solid var(--secondary);
   border-radius: 0 8px 8px 0; color: var(--text-secondary);
 }
@@ -112,22 +117,22 @@ onMounted(() => nextTick(paint))
   font-family: 'JetBrains Mono', Consolas, Monaco, monospace; font-size: 12.8px;
   padding: 2px 6px; border-radius: 5px;
   background: rgba(0, 212, 255, 0.1); color: var(--primary);
-  border: 1px solid rgba(0, 212, 255, 0.16);
+  border: 1px solid var(--tint-border);
 }
 .md-body table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 13.5px; display: block; overflow-x: auto; }
-.md-body th, .md-body td { border: 1px solid rgba(0, 212, 255, 0.18); padding: 8px 12px; text-align: left; }
+.md-body th, .md-body td { border: 1px solid var(--tint-border); padding: 8px 12px; text-align: left; }
 .md-body th { background: rgba(0, 212, 255, 0.1); color: var(--primary); font-weight: 600; }
 .md-body tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.02); }
 
 /* 代码块（enhanceCodeBlocks 注入的结构） */
 .md-body .md-code {
   margin: 12px 0; border-radius: 10px; overflow: hidden;
-  background: rgba(4, 8, 18, 0.85); border: 1px solid rgba(0, 212, 255, 0.18);
+  background: var(--code-bg); border: 1px solid var(--tint-border);
 }
 .md-body .md-code-head {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 6px 12px; background: rgba(0, 212, 255, 0.07);
-  border-bottom: 1px solid rgba(0, 212, 255, 0.14);
+  padding: 6px 12px; background: var(--hover-bg);
+  border-bottom: 1px solid var(--tint-border);
 }
 .md-body .md-code-lang {
   font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11px;
@@ -136,7 +141,7 @@ onMounted(() => nextTick(paint))
 .md-body .md-code-copy {
   font-size: 11.5px; padding: 3px 10px; border-radius: 6px; cursor: pointer;
   background: transparent; color: var(--text-secondary);
-  border: 1px solid rgba(0, 212, 255, 0.22); transition: all 0.2s; font-family: inherit;
+  border: 1px solid var(--tint-border); transition: all 0.2s; font-family: inherit;
 }
 .md-body .md-code-copy:hover { color: var(--primary); border-color: var(--primary); background: rgba(0, 212, 255, 0.1); }
 .md-body .md-code-copy.done { color: var(--secondary); border-color: rgba(0, 255, 136, 0.4); }

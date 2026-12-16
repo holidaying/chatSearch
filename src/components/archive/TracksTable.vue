@@ -43,18 +43,18 @@ defineEmits(['open', 'mark'])
 </script>
 
 <style scoped>
-.tracks-table-wrap { overflow: auto; max-height: 56vh; border-radius: 12px; border: 1px solid rgba(0, 212, 255, 0.12); }
+.tracks-table-wrap { overflow: auto; max-height: 56vh; border-radius: 12px; border: 1px solid var(--tint-border); }
 .tracks-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .tracks-table thead th {
   position: sticky; top: 0; z-index: 2;
   padding: 11px 14px; text-align: left; white-space: nowrap;
-  background: rgba(10, 18, 33, 0.98); color: var(--primary);
+  background: var(--card-bg); color: var(--primary);
   font-size: 12px; font-weight: 700; letter-spacing: 1px;
-  border-bottom: 1px solid rgba(0, 212, 255, 0.2);
+  border-bottom: 1px solid var(--tint-border);
 }
-.tracks-table tbody td { padding: 10px 14px; border-bottom: 1px solid rgba(0, 212, 255, 0.05); vertical-align: middle; }
+.tracks-table tbody td { padding: 10px 14px; border-bottom: 1px solid var(--tint-border); vertical-align: middle; }
 .tracks-table tbody tr { cursor: pointer; transition: background 0.15s; }
-.tracks-table tbody tr:hover { background: rgba(0, 212, 255, 0.05); }
+.tracks-table tbody tr:hover { background: var(--tint-bg); }
 .td-idx { width: 46px; color: var(--text-muted); font-size: 12px; }
 .td-time { color: var(--text-primary); font-size: 12.5px; white-space: nowrap; }
 .td-loc { color: var(--text-primary); max-width: 320px; }

@@ -100,7 +100,7 @@ function doExport(kind) {
 .btn {
   display: inline-flex; align-items: center; gap: 6px;
   height: 32px; padding: 0 12px; border-radius: 9px; cursor: pointer;
-  background: rgba(0, 212, 255, 0.07); border: 1px solid rgba(0, 212, 255, 0.22);
+  background: var(--hover-bg); border: 1px solid var(--tint-border);
   color: var(--text-secondary); font-family: inherit; font-size: 12.8px; font-weight: 500;
   transition: all 0.22s;
 }
@@ -113,14 +113,14 @@ function doExport(kind) {
 .menu {
   position: absolute; top: calc(100% + 8px); right: 0; z-index: 60;
   width: 232px; padding: 8px; border-radius: 12px;
-  background: rgba(8, 14, 26, 0.98);
-  border: 1px solid rgba(0, 212, 255, 0.24);
+  background: var(--card-bg);
+  border: 1px solid var(--tint-border);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.6);
 }
 .opt-check {
   display: flex; align-items: center; gap: 7px;
   padding: 4px 8px 8px; font-size: 12px; color: var(--text-muted);
-  border-bottom: 1px solid rgba(0, 212, 255, 0.12); margin-bottom: 6px; cursor: pointer;
+  border-bottom: 1px solid var(--tint-border); margin-bottom: 6px; cursor: pointer;
 }
 .opt-check input { accent-color: var(--primary); cursor: pointer; }
 .opt {

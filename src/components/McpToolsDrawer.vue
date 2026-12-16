@@ -244,7 +244,7 @@ function exportTools() {
   position: fixed;
   inset: 0;
   z-index: 420;
-  background: rgba(3, 6, 14, 0.6);
+  background: var(--overlay-bg);
   display: flex;
   justify-content: flex-end;
 }
@@ -253,15 +253,15 @@ function exportTools() {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(200deg, rgba(16, 24, 48, 0.99), rgba(8, 12, 26, 0.99));
+  background: linear-gradient(200deg, var(--card-bg), var(--card-bg));
   border-left: 1px solid var(--border-glow);
   box-shadow: -18px 0 60px rgba(0, 0, 0, 0.55);
 }
-.td-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid rgba(0, 212, 255, 0.16); }
+.td-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--tint-border); }
 .td-title { font-size: 15px; font-weight: 600; }
 .td-url { margin-top: 4px; font-size: 11px; font-family: Consolas, monospace; color: var(--text-muted); word-break: break-all; }
 .td-head-ops { display: flex; align-items: center; gap: 8px; }
-.td-head-ops button { font-size: 12px; padding: 5px 10px; border-radius: 7px; border: 1px solid rgba(0, 212, 255, 0.3); background: rgba(0, 212, 255, 0.06); color: var(--text-secondary); cursor: pointer; }
+.td-head-ops button { font-size: 12px; padding: 5px 10px; border-radius: 7px; border: 1px solid var(--tint-border); background: var(--hover-bg); color: var(--text-secondary); cursor: pointer; }
 .td-head-ops button:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
 .td-head-ops button:disabled { opacity: 0.5; cursor: not-allowed; }
 .td-x { width: 28px; height: 28px; display: grid; place-items: center; background: transparent !important; border-color: rgba(184, 212, 238, 0.2) !important; }
@@ -269,7 +269,7 @@ function exportTools() {
 .td-empty { font-size: 12px; color: var(--text-muted); line-height: 1.6; }
 .td-err { font-size: 12px; color: var(--error); background: rgba(255, 71, 87, 0.08); border: 1px solid rgba(255, 71, 87, 0.25); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; }
 
-.td-tool { border: 1px solid rgba(0, 212, 255, 0.14); background: rgba(10, 16, 34, 0.66); border-radius: 10px; overflow: hidden; }
+.td-tool { border: 1px solid var(--tint-border); background: var(--surface-bg); border-radius: 10px; overflow: hidden; }
 .td-tool.on { border-color: rgba(0, 212, 255, 0.34); }
 .td-tool-head { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: none; background: transparent; cursor: pointer; text-align: left; }
 .td-tool-name { font-size: 13px; font-family: Consolas, monospace; color: var(--primary); white-space: nowrap; }
@@ -284,7 +284,7 @@ function exportTools() {
 .td-flabel small { font-size: 11px; color: var(--text-muted); }
 .td-field input[type=text], .td-field input[type=number], .td-field select, .td-field textarea {
   font-size: 12.5px; padding: 7px 9px; border-radius: 7px;
-  border: 1px solid rgba(0, 212, 255, 0.2); background: rgba(4, 8, 18, 0.72); color: var(--text-primary);
+  border: 1px solid var(--tint-border); background: var(--input-bg); color: var(--text-primary);
   font-family: Consolas, monospace; resize: vertical;
 }
 .td-check { width: 16px; height: 16px; accent-color: var(--primary); }
@@ -299,7 +299,7 @@ function exportTools() {
 .td-result { border: 1px solid rgba(0, 255, 136, 0.25); border-radius: 9px; background: rgba(0, 255, 136, 0.05); }
 .td-result.bad { border-color: rgba(255, 71, 87, 0.3); background: rgba(255, 71, 87, 0.06); }
 .td-result-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; font-size: 11.5px; color: var(--text-secondary); }
-.td-result-bar button { font-size: 11.5px; padding: 3px 9px; border-radius: 6px; border: 1px solid rgba(0, 212, 255, 0.35); background: transparent; color: var(--primary); cursor: pointer; }
+.td-result-bar button { font-size: 11.5px; padding: 3px 9px; border-radius: 6px; border: 1px solid var(--tint-border); background: transparent; color: var(--primary); cursor: pointer; }
 .td-pre { margin: 0; padding: 10px; font-size: 12px; line-height: 1.55; font-family: Consolas, monospace; color: var(--text-primary); white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; }
 
 .td-slide-enter-active, .td-slide-leave-active { transition: opacity 0.2s ease; }

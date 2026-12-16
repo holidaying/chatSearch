@@ -46,7 +46,7 @@ defineEmits(['clear'])
 .switch-input { display: none; }
 .switch-track {
   width: 42px; height: 22px; border-radius: 999px; flex-shrink: 0;
-  background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(0, 212, 255, 0.2);
+  background: rgba(255, 255, 255, 0.1); border: 1px solid var(--tint-border);
   position: relative; transition: all 0.25s; margin-top: 2px;
 }
 .switch-thumb {

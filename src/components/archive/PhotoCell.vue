@@ -42,13 +42,13 @@ defineEmits(['mark'])
   content: '';
   position: absolute; inset: 0; border-radius: 8px;
   border: 1px dashed rgba(0, 212, 255, 0.2);
-  background: rgba(0, 212, 255, 0.03);
+  background: var(--tint-bg);
   opacity: 0; pointer-events: none; transition: opacity 0.2s;
 }
 .photo-cell.state-failed::after { opacity: 1; }
 .photo-thumb {
   width: 76px; height: 54px; object-fit: cover; border-radius: 8px;
-  border: 1px solid rgba(0, 212, 255, 0.18); background: rgba(0, 212, 255, 0.05); display: block;
+  border: 1px solid var(--tint-border); background: var(--tint-bg); display: block;
 }
 .photo-thumb.loading { opacity: 0; }
 /* 加载失败：隐藏破图，露出下方的占位底纹 */
@@ -56,7 +56,7 @@ defineEmits(['mark'])
 .photo-thumb.placeholder { opacity: 0.55; border-style: dashed; }
 .photo-skeleton {
   position: absolute; inset: 0; border-radius: 8px;
-  border: 1px solid rgba(0, 212, 255, 0.12);
+  border: 1px solid var(--tint-border);
   background: linear-gradient(
     90deg,
     rgba(0, 212, 255, 0.05) 25%,

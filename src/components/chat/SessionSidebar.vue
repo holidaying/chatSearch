@@ -195,16 +195,16 @@ function shortTime(ts) {
 <style scoped>
 .side {
   width: 288px; flex-shrink: 0; display: flex; flex-direction: column;
-  background: rgba(8, 12, 24, 0.66);
-  border: 1px solid rgba(0, 212, 255, 0.16); border-radius: 14px;
+  background: var(--surface-bg);
+  border: 1px solid var(--tint-border); border-radius: 14px;
   overflow: hidden; position: relative;
 }
-.side-head { padding: 12px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid rgba(0, 212, 255, 0.12); }
+.side-head { padding: 12px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--tint-border); }
 .new {
   display: flex; align-items: center; justify-content: center; gap: 7px;
   height: 38px; border-radius: 10px; cursor: pointer;
   background: linear-gradient(135deg, rgba(0, 212, 255, 0.22), rgba(0, 255, 136, 0.12));
-  border: 1px solid rgba(0, 212, 255, 0.42);
+  border: 1px solid var(--tint-border);
   color: var(--primary); font-family: inherit; font-size: 13.5px; font-weight: 600; letter-spacing: 0.5px;
   transition: all 0.22s;
 }
@@ -212,8 +212,8 @@ function shortTime(ts) {
 
 .search {
   display: flex; align-items: center; gap: 7px; padding: 0 9px; height: 32px;
-  border-radius: 9px; background: rgba(4, 8, 18, 0.6);
-  border: 1px solid rgba(0, 212, 255, 0.16); color: var(--text-muted);
+  border-radius: 9px; background: var(--surface-bg);
+  border: 1px solid var(--tint-border); color: var(--text-muted);
 }
 .search:focus-within { border-color: rgba(0, 212, 255, 0.42); color: var(--primary); }
 .search input {
@@ -228,15 +228,15 @@ function shortTime(ts) {
 .side-body::-webkit-scrollbar { width: 6px; }
 .side-body::-webkit-scrollbar-thumb { background: rgba(0, 212, 255, 0.2); border-radius: 3px; }
 
-.side-foot { padding: 8px 10px 10px; border-top: 1px solid rgba(0, 212, 255, 0.12); }
+.side-foot { padding: 8px 10px 10px; border-top: 1px solid var(--tint-border); }
 .collapse {
   width: 100%; height: 30px; border-radius: 8px; cursor: pointer;
   display: flex; align-items: center; justify-content: center; gap: 6px;
-  background: transparent; border: 1px solid rgba(0, 212, 255, 0.16);
+  background: transparent; border: 1px solid var(--tint-border);
   color: var(--text-muted); font-family: inherit; font-size: 12.2px; letter-spacing: 0.4px;
   transition: all 0.2s;
 }
-.collapse:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.42); background: rgba(0, 212, 255, 0.08); }
+.collapse:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.42); background: var(--hover-bg); }
 .ph { padding: 26px 12px; text-align: center; font-size: 12.5px; color: var(--text-muted); line-height: 1.7; }
 
 .group { margin-bottom: 10px; }
@@ -251,7 +251,7 @@ function shortTime(ts) {
   position: relative; padding: 9px 11px; border-radius: 10px; cursor: pointer;
   border: 1px solid transparent; transition: all 0.2s; margin-bottom: 3px;
 }
-.item:hover { background: rgba(0, 212, 255, 0.06); border-color: rgba(0, 212, 255, 0.18); }
+.item:hover { background: var(--hover-bg); border-color: rgba(0, 212, 255, 0.18); }
 .item.active {
   background: linear-gradient(135deg, rgba(0, 212, 255, 0.16), rgba(0, 255, 136, 0.06));
   border-color: rgba(0, 212, 255, 0.45);
@@ -288,7 +288,7 @@ function shortTime(ts) {
 .op {
   width: 24px; height: 24px; border-radius: 7px; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(4, 8, 18, 0.85); border: 1px solid rgba(0, 212, 255, 0.22);
+  background: var(--card-bg); border: 1px solid var(--tint-border);
   color: var(--text-secondary); transition: all 0.18s;
 }
 .op:hover { color: var(--primary); border-color: var(--primary); background: rgba(0, 212, 255, 0.16); }
@@ -296,18 +296,18 @@ function shortTime(ts) {
 
 .edit {
   width: 100%; padding: 5px 8px; border-radius: 7px;
-  background: rgba(4, 8, 18, 0.9); border: 1px solid var(--primary); outline: none;
+  background: var(--surface-bg); border: 1px solid var(--primary); outline: none;
   color: var(--text-primary); font-family: inherit; font-size: 13.2px;
 }
 
 .confirm {
   position: absolute; inset: 0; z-index: 10;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(2, 6, 14, 0.78); backdrop-filter: blur(3px);
+  background: var(--overlay-bg); backdrop-filter: blur(3px);
 }
 .cbox {
   width: 248px; padding: 16px; border-radius: 12px;
-  background: rgba(10, 16, 32, 0.98); border: 1px solid rgba(255, 107, 53, 0.36);
+  background: var(--card-bg); border: 1px solid rgba(255, 107, 53, 0.36);
   box-shadow: 0 16px 44px rgba(0, 0, 0, 0.6);
 }
 .cbox h5 { margin: 0 0 8px; font-size: 14.5px; color: var(--text-primary); }
@@ -315,7 +315,7 @@ function shortTime(ts) {
 .cacts { display: flex; gap: 8px; justify-content: flex-end; }
 .cbtn {
   height: 30px; padding: 0 13px; border-radius: 8px; cursor: pointer;
-  background: transparent; border: 1px solid rgba(0, 212, 255, 0.24);
+  background: transparent; border: 1px solid var(--tint-border);
   color: var(--text-secondary); font-family: inherit; font-size: 12.5px; transition: all 0.2s;
 }
 .cbtn:hover { border-color: var(--primary); color: var(--primary); }

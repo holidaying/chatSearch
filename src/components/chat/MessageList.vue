@@ -116,14 +116,14 @@ defineExpose({ toBottom })
   align-self: center; font-size: 12.5px; color: var(--text-muted);
 }
 .more {
-  background: transparent; border: 1px solid rgba(0, 212, 255, 0.2); border-radius: 999px;
+  background: transparent; border: 1px solid var(--tint-border); border-radius: 999px;
   padding: 5px 16px; cursor: pointer; color: var(--text-secondary); font-family: inherit;
   transition: all 0.2s; margin-bottom: 4px;
 }
 .more:hover { color: var(--primary); border-color: var(--primary); }
 .spin {
   display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px;
-  border: 2px solid rgba(0, 212, 255, 0.25); border-top-color: var(--primary);
+  border: 2px solid var(--tint-border); border-top-color: var(--primary);
   border-radius: 50%; animation: ml-spin 0.8s linear infinite;
 }
 @keyframes ml-spin { to { transform: rotate(360deg); } }
@@ -132,7 +132,7 @@ defineExpose({ toBottom })
 .empty-icon {
   display: inline-flex; align-items: center; justify-content: center;
   width: 64px; height: 64px; border-radius: 18px; margin-bottom: 16px;
-  background: rgba(0, 212, 255, 0.08); border: 1px solid rgba(0, 212, 255, 0.25); color: var(--primary);
+  background: var(--hover-bg); border: 1px solid var(--tint-border); color: var(--primary);
 }
 .empty-icon :deep(svg) { width: 30px; height: 30px; }
 .empty-title { margin: 0 0 8px; font-size: 19px; color: var(--text-primary); }
@@ -141,12 +141,12 @@ defineExpose({ toBottom })
 .preset {
   display: inline-flex; align-items: center; gap: 7px;
   padding: 9px 15px; border-radius: 10px; cursor: pointer;
-  background: rgba(0, 212, 255, 0.06); border: 1px solid rgba(0, 212, 255, 0.2);
+  background: var(--hover-bg); border: 1px solid var(--tint-border);
   color: var(--text-secondary); font-size: 13px; font-family: inherit; transition: all 0.22s;
 }
 .preset:hover {
   color: var(--primary); border-color: var(--primary);
-  background: rgba(0, 212, 255, 0.12); transform: translateY(-1px);
+  background: var(--hover-bg); transform: translateY(-1px);
   box-shadow: 0 6px 18px rgba(0, 212, 255, 0.15);
 }
 .preset svg { color: var(--secondary); flex-shrink: 0; }

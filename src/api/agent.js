@@ -20,7 +20,7 @@
 import { reactive } from 'vue'
 import { isDifyProvider, runtimeFromModel } from '@/utils/modelStore'
 
-export const DEFAULT_AGENT_API_URL = '/api/v1/agents'
+export const DEFAULT_AGENT_API_URL = '/agent-api/agents'
 
 function apiUrl(base, path) {
   const root = String(base || DEFAULT_AGENT_API_URL).replace(/\/+$/, '')

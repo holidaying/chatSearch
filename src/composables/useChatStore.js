@@ -5,8 +5,8 @@
  * 视图只调用门面方法，不直接触碰 IndexedDB 与 API 层。
  *
  * 数据源分流（settings.dataMode）：
- *   local  → utils/chatStore.js（IndexedDB 模拟入库，测试环境默认）
- *   remote → api/chat.js 的 requestXxx（后端就绪后填写 chatApiUrl 即可切换）
+ *   统一走后端 agent-server（/agent-api/chat/*），IndexedDB 仅作为接口异常时的本地缓存回落，
+ *   历史数据经「迁移本地会话」一次性导入后端。
  *
  * 流式约定：
  *   发送后立即插入一条 status:'streaming' 的 assistant 占位消息，
@@ -34,12 +34,9 @@ import {
   requestCreateSession,
   requestUpdateSession,
   requestDeleteSession,
+  requestImportSessions,
   requestListMessages,
-  requestChatCompletion,
-  streamChatCompletion,
-  mockListSessions,
-  mockListMessages,
-  mockStreamReply,
+  requestSaveMessages,
   DEFAULT_CHAT_API_URL
 } from '@/api/chat'
 import {
@@ -57,11 +54,12 @@ import { useMcpStore } from './useMcpStore'
 import { isDifyProvider } from '@/utils/modelStore'
 import { bindOf, ensureBindsLoaded, postProcessOf } from '@/utils/hubBindStore'
 import { ensureTemplatesLoaded, templateForAgent } from '@/utils/reportTemplateStore'
-import { getHubToken, hubLogin } from '@/api/hub'
+import { getHubToken } from '@/api/hub'
 import { callDifyAgent, difyUserForAgent, setDifyAccessTokenProvider, fetchAppInputForm, runtimeToCfg, DIFY_CHAT_INPUTS } from '@/api/dify'
 import { useModelStore } from './useModelStore'
 import { useAgentStore } from './useAgentStore'
 import { pendingVars, openVarsDialog, closeVarsDialog } from './useAgentVars'
+import { buildRulesMemoryBlock, initRulesMemory } from './useRulesMemory'
 import { renderPrompt } from '@/utils/promptVars'
 import { groupSessionsByTime } from '@/utils/timeGroup'
 
@@ -192,6 +190,106 @@ function hasAllRequired(inputSchema, args) {
     if (typeof v === 'string' && !v.trim()) return false
     return true
   })
+}
+
+// ============ 工具入参校验（工具条强制调用前的拦截依据） ============
+
+/** 从 inputSchema 提取参数摘要（必填在前），供输入框提示与拦截文案使用 */
+export function toolParamsSummary(inputSchema, { requiredOnly = false } = {}) {
+  const props = inputSchema && inputSchema.properties && typeof inputSchema.properties === 'object'
+    ? inputSchema.properties : {}
+  const required = Array.isArray(inputSchema?.required) ? inputSchema.required : []
+  const keys = Object.keys(props)
+    .filter((k) => (required.includes(k) ? true : !requiredOnly))
+    .sort((a, b) => (required.includes(b) ? 1 : 0) - (required.includes(a) ? 1 : 0))
+  return keys.map((k) => {
+    const p = props[k] || {}
+    let type = p.type
+    if (!type && Array.isArray(p.anyOf)) type = p.anyOf.map((s) => s && s.type).filter(Boolean).join('/')
+    if (!type) type = '任意'
+    return {
+      name: k,
+      type,
+      required: required.includes(k),
+      desc: String(p.description || '').trim(),
+      enum: Array.isArray(p.enum) && p.enum.length ? p.enum : null
+    }
+  })
+}
+
+/** 把字符串形态的参数值尽量转换成 schema 声明的类型（启发式绑定常产出字符串） */
+function coerceArgValue(prop, v) {
+  if (v === null || v === undefined) return v
+  const t = prop && prop.type
+  if (t === 'number' || t === 'integer') {
+    if (typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Number(v))) return Number(v)
+    return v
+  }
+  if (t === 'boolean' && typeof v === 'string') {
+    const s = v.trim().toLowerCase()
+    if (['true', '是', 'yes', '1'].includes(s)) return true
+    if (['false', '否', 'no', '0'].includes(s)) return false
+  }
+  return v
+}
+
+function coerceArgsToSchema(inputSchema, args) {
+  const props = inputSchema && inputSchema.properties && typeof inputSchema.properties === 'object'
+    ? inputSchema.properties : {}
+  Object.keys(args || {}).forEach((k) => {
+    if (props[k]) args[k] = coerceArgValue(props[k], args[k])
+  })
+  return args
+}
+
+/**
+ * 校验参数是否满足工具 inputSchema：必填齐全 + 类型正确 + 枚举合法。
+ * 返回问题清单（空数组 = 通过）；不满足时调用方拦截本次工具调用并提示用户。
+ */
+export function validateToolArgs(inputSchema, args) {
+  const issues = []
+  if (!inputSchema || typeof inputSchema !== 'object') return issues
+  const props = inputSchema.properties && typeof inputSchema.properties === 'object' ? inputSchema.properties : {}
+  const required = Array.isArray(inputSchema.required) ? inputSchema.required : []
+  const a = args && typeof args === 'object' ? args : {}
+  for (const k of required) {
+    const v = a[k]
+    if (v === undefined || v === null || (typeof v === 'string' && !v.trim())) {
+      const p = props[k] || {}
+      const desc = String(p.description || '').trim()
+      issues.push(`缺少必填参数「${k}」${p.type ? `（${p.type}）` : ''}${desc ? `：${desc}` : ''}`)
+    }
+  }
+  for (const k of Object.keys(a)) {
+    const p = props[k]
+    if (!p) continue // schema 未声明的字段不拦，交由服务端兜底
+    const v = a[k]
+    if (v === undefined || v === null || v === '') continue
+    if (Array.isArray(p.enum) && p.enum.length && !p.enum.map(String).includes(String(v))) {
+      issues.push(`参数「${k}」取值须为 ${p.enum.join(' / ')}，当前为「${v}」`)
+      continue
+    }
+    const t = p.type
+    if (t === 'number' || t === 'integer') {
+      if (typeof v !== 'number' || Number.isNaN(v) || (t === 'integer' && !Number.isInteger(v))) {
+        issues.push(`参数「${k}」须为${t === 'integer' ? '整数' : '数值'}，当前为「${v}」`)
+      }
+    } else if (t === 'boolean') {
+      if (typeof v !== 'boolean') issues.push(`参数「${k}」须为布尔值（true/false），当前为「${v}」`)
+    } else if (t === 'string' && typeof v !== 'string') {
+      issues.push(`参数「${k}」须为字符串，当前为「${v}」`)
+    }
+  }
+  return issues
+}
+
+/** 拼一条「必填参数怎么填」的用户提示文案 */
+function requiredFormatHint(inputSchema) {
+  const list = toolParamsSummary(inputSchema, { requiredOnly: true })
+  if (!list.length) return '该工具无必填参数'
+  return list
+    .map((p) => `${p.name}（${p.type}${p.enum ? `：${p.enum.join('/')}` : ''}${p.desc ? `，${p.desc}` : ''}）`)
+    .join('；')
 }
 
 /** 从模型返回文本里抠出第一个 JSON 对象（兼容 ```json 代码块包裹与前后说明文字） */
@@ -374,7 +472,8 @@ setDifyAccessTokenProvider(() => (state.settings && state.settings.mcpAgentAcces
 const activeSession = computed(() => state.sessions.find((s) => s.id === state.activeId) || null)
 const activeAgent = computed(() => (activeSession.value?.agentId ? findAgent(activeSession.value.agentId) : null))
 const groupedSessions = computed(() => groupSessionsByTime(state.sessions, Date.now()))
-const isRemote = computed(() => state.settings.dataMode === 'remote')
+/** 数据源固定为后端；接口异常时各链路自行回落本地缓存 */
+const isRemote = computed(() => true)
 const chatApiUrl = computed(() => state.settings.chatApiUrl || DEFAULT_CHAT_API_URL)
 
 // ---- 模型配置（与 AppHeader 的「设置模型」面板共享同一份单例）----
@@ -386,19 +485,13 @@ const { agentState, ensureLocalAgents, onAgentListChanged } = useAgentStore()
 /** 聊天框下拉的选中值：以模型单例为唯一真源，避免停用/删除后与 settings 镜像不一致 */
 const activeModelId = computed(() => modelState.activeId)
 
-/** 聊天框的模型候选：内置模式 + 全部已启用的自定义模型 */
-const modelChoices = computed(() => [
-  {
-    value: '',
-    label: state.settings.dataMode === 'remote' ? '后端网关默认模型' : '本地演示模型'
-  },
-  ...usableModels.value.map((m) => ({
-    value: m.id,
-    label: `${m.name}${m.apiKey ? '' : '（未填密钥）'}`,
-    provider: m.provider,
-    ready: !!m.apiKey
-  }))
-])
+/** 聊天框的模型候选：全部已启用的自定义模型（openai 兼容统一经 agent-server 网关转发） */
+const modelChoices = computed(() => usableModels.value.map((m) => ({
+  value: m.id,
+  label: `${m.name}${m.apiKey ? '' : '（未填密钥）'}`,
+  provider: m.provider,
+  ready: !!m.apiKey
+})))
 
 /** 选中自定义模型后即直连第三方，不再走 local/remote 分支 */
 const directModel = computed(() => currentModel.value)
@@ -414,20 +507,15 @@ export function initChat() {
     try {
       const [settings] = await Promise.all([loadSettings(), ensureModels(), ensureLocalAgents(), ensureBindsLoaded(), ensureTemplatesLoaded()])
       state.settings = settings
+      // 本地 IndexedDB 仅作接口异常时的回落缓存，不再灌演示会话（演示数据已无意义）
       let sessions = await idbLoadSessions()
-      // 首次进入本地模式：灌入演示会话，便于直接观察「按时间分组」效果
-      if (!sessions.length && state.settings.dataMode !== 'remote') {
-        sessions = mockListSessions()
-        await idbSaveSessions(sessions)
-        await Promise.all(sessions.slice(0, 2).map((s) => idbSaveMessages(s.id, mockListMessages(s.id))))
-        const seeded = await idbLoadSessions()
-        sessions = seeded.length ? seeded : sessions
-      }
       state.sessions = sessions
       if (!state.activeId || !sessions.some((s) => s.id === state.activeId)) {
         state.activeId = sessions[0]?.id || ''
       }
       if (state.activeId) await refreshMessages(state.activeId)
+      // 个性化偏好（主题/界面设置）：登录后拉取当前用户后端配置并应用（后端为真源）
+      await ensureUserPrefs()
     } catch (e) {
       console.warn('[useChatStore] 初始化失败:', e)
       state.error = `初始化失败：${e?.message || e}`
@@ -439,6 +527,40 @@ export function initChat() {
   return initPromise
 }
 
+/**
+ * 用户个性化偏好同步（与主题共用 chat_user_pref 一行 JSON）：
+ *   - 远端有 chatSettings → 覆盖本地 settings（默认值兜底合并）并回写 IndexedDB
+ *   - 远端没有 → 把当前本地 settings 上报入库（首次「存进去」）
+ * 主题部分由 theme.js 的 applyRemoteUserPrefs 内部处理；失败静默不阻塞初始化。
+ */
+async function ensureUserPrefs() {
+  try {
+    const { applyRemoteUserPrefs } = await import('@/utils/theme')
+    const prefs = await applyRemoteUserPrefs()
+    // 规则与记忆复用同一份 prefs 快照（远端为真源），失败静默不影响主流程
+    await initRulesMemory(prefs)
+    const remoteSettings = prefs && prefs.chatSettings && typeof prefs.chatSettings === 'object' ? prefs.chatSettings : null
+    if (remoteSettings) {
+      const merged = { ...loadDefaultSettings(), ...remoteSettings }
+      state.settings = merged
+      await saveSettings(merged) // 回写本地缓存，保证下次冷启动即时生效
+    } else if (state.settings && Object.keys(state.settings).length) {
+      const { requestSaveUserPrefs, hasAuthForPrefs } = await import('@/api/userPrefs')
+      const { getThemeMode } = await import('@/utils/theme')
+      if (hasAuthForPrefs()) {
+        await requestSaveUserPrefs({ themeMode: getThemeMode(), chatSettings: state.settings })
+      }
+    }
+  } catch (e) {
+    console.warn('[useChatStore] 个性化偏好同步失败(不阻塞):', e)
+  }
+}
+
+/** 默认设置兜底（远端 chatSettings 缺字段时补全） */
+function loadDefaultSettings() {
+  try { return { ...DEFAULT_SETTINGS } } catch (e) { return {} }
+}
+
 // ============ 设置 ============
 
 export async function updateSettings(patch) {
@@ -446,14 +568,27 @@ export async function updateSettings(patch) {
   return state.settings
 }
 
-/** 切换数据源模式；切到 remote 会尝试真实拉取，失败则回退并提示 */
-export async function switchDataMode(dataMode, extra = {}) {
-  const next = await updateSettings({ dataMode, ...extra })
+/**
+ * 本地 IndexedDB 数据一次性迁移到后端（幂等，可重复调用）
+ * 读取全部本地会话与消息桶（过滤首启演示数据 sess_demo_*），按原 ID 导入后端后刷新远程列表。
+ * @returns {Promise<{ok:boolean, imported?:{sessions:number,messages:number}, error?:string}>}
+ */
+export async function migrateLocalToRemote() {
+  const sessions = (await idbLoadSessions()).filter((s) => !/^sess_demo_/.test(String(s?.id || '')))
+  if (!sessions.length) {
+    return { ok: false, error: '本地没有可导入的会话（演示数据不计入）' }
+  }
+  const payload = []
+  for (const s of sessions) {
+    payload.push({ ...s, messages: await idbLoadMessages(s.id) })
+  }
+  const res = await requestImportSessions({ apiUrl: chatApiUrl.value, sessions: payload })
+  if (!res.ok) return { ok: false, error: res.error }
   await reloadSessions()
-  return next
+  return { ok: true, imported: res.imported }
 }
 
-/** 切换聊天框使用的模型；'' = 回到内置演示 / 后端网关默认模型 */
+/** 切换聊天框使用的模型（下拉候选即已保存的全部启用模型） */
 export async function chooseModel(modelId) {
   const next = await setActiveModel(modelId)
   state.settings = { ...state.settings, modelId: next }
@@ -468,6 +603,38 @@ async function persistSessions() {
     await idbSaveSessions(state.sessions)
   } finally {
     state.saving = false
+  }
+}
+
+/**
+ * 本轮新增消息 + 会话头默认同步后端：
+ *   - 只上传本轮产生的消息（seenIds 之外），历史消息由「迁移」接口负责；
+ *   - 会话在后端不存在时由后端按 session 元信息自动占位创建（本地兜底会话也能续上）；
+ *   - 同步会话标题（首轮发送会把「新会话」改成按内容派生的标题）；
+ *   - 失败只写 state.error 不阻塞：本地 IndexedDB 已落，下一轮会继续同步。
+ */
+async function syncTurnToRemote(sessionId, bucket, seenIds) {
+  if (!isRemote.value || !sessionId) return
+  const fresh = bucket.filter((m) => !seenIds.has(m.id))
+  if (!fresh.length) return
+  const session = state.sessions.find((s) => s.id === sessionId)
+  try {
+    const res = await requestSaveMessages({
+      apiUrl: chatApiUrl.value,
+      sessionId,
+      messages: fresh,
+      session: session ? { title: session.title, agentId: session.agentId, model: session.model, createdAt: session.createdAt } : null
+    })
+    if (!res.ok) {
+      state.error = `消息同步后端失败：${res.error}`
+      return
+    }
+    if (session) {
+      const patch = await requestUpdateSession({ apiUrl: chatApiUrl.value, sessionId, payload: { title: session.title } })
+      if (!patch.ok) state.error = patch.error
+    }
+  } catch (e) {
+    state.error = `消息同步后端失败：${e?.message || e}`
   }
 }
 
@@ -489,8 +656,12 @@ export async function reloadSessions() {
       if (!res.ok) {
         state.error = res.error
         state.sessions = await idbLoadSessions()
-      } else {
+      } else if (res.sessions.length) {
         state.sessions = res.sessions
+      } else {
+        // 后端返回空（落库开关关闭 / 全新数据库）：保留本地 IndexedDB 会话，
+        // 否则本地列表会被空数组覆盖，出现「先显示又突然消失」的闪烁
+        state.sessions = await idbLoadSessions()
       }
     } else {
       state.sessions = await idbLoadSessions()
@@ -700,13 +871,17 @@ async function loadRemoteExtras() {
 async function loadHubAgents() {
   state.agentsError = ''
   const apiUrl = state.settings.hubApiUrl || DEFAULT_HUB_API_URL
-  // 已经进过系统的人不会再走登录页，这里补一次静默中枢登录，避免 /agent/list 匿名 401
-  if (!getHubToken()) await hubLogin(null, null, { apiUrl })
+  // 登录态统一来自登录页的 dashboard 账号，这里不再用写死账号静默重登：
+  // 没有 token 或 token 过期时直接提示用户重新登录。
+  if (!getHubToken()) {
+    state.agentsError = '未获取到登录凭证，请重新登录'
+    return []
+  }
   let res = await requestHubAgents({ apiUrl })
-  // token 过期同样报 401/未登录，重登一次再取
+  // token 过期同样报 401/未登录，提示重新登录（不再静默换号）
   if (!res.ok && /(401|未登录|登录已过期)/.test(String(res.error || ''))) {
-    await hubLogin(null, null, { apiUrl })
-    res = await requestHubAgents({ apiUrl })
+    state.agentsError = '登录已过期，请退出后重新登录'
+    return []
   }
   if (!res.ok) {
     state.agentsError = `业务智能体加载失败：${briefError(res.error)}`
@@ -899,11 +1074,14 @@ function buildContext() {
       toolName: m.tool?.toolName || m.toolName,
       tool_call_id: m.tool_call_id
     }))
+  // 全局规则与记忆（设置 → 规则和记忆）：拼到系统提示词尾部，始终生效
+  const rmBlock = buildRulesMemoryBlock()
   const agent = activeAgent.value
   const raw = agent?.systemPrompt ? String(agent.systemPrompt) : ''
-  if (!raw) return history
+  if (!raw && !rmBlock) return history
   const { text } = renderPrompt(raw, activeSession.value?.agentVariables || {})
-  return [{ role: 'system', content: text }, ...history]
+  const system = [text, rmBlock].filter(Boolean).join('\n\n')
+  return [{ role: 'system', content: system }, ...history]
 }
 
 /**
@@ -966,6 +1144,8 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
   const userMsg = createMessageRecord({
     sessionId, role: 'user', content, images, status: 'done'
   })
+  // 记录发送前已有的消息 ID：结束后只把本轮新增的消息同步后端
+  const seenIds = new Set(state.messages.map((m) => m.id))
   state.messages.push(userMsg)
   const session = state.sessions.find((s) => s.id === sessionId)
   if (session) {
@@ -1011,40 +1191,51 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
         if (bound) args = bound
       }
       if (!args) args = textToToolArgs(schema, content)
+      coerceArgsToSchema(schema, args)
       applyMcpAccessToken(args)
-      draft.content = `🔧 正在调用工具「${toolName}」…`
-      let res = await callTool(forced.server, toolName, args, {
-        signal, inject: forced.server?.injectDefaults || {}
-      })
-      // 参数校验类错误 → 让模型重绑一次再试（自愈，新增工具无需逐工具适配）
-      if (!res.ok && isArgValidationError(res.error) && !useDify) {
-        const bound = await llmBindToolArgs({ cfg, inputSchema: schema, text: content, signal })
-        if (bound) {
-          args = bound
-          applyMcpAccessToken(args)
-          res = await callTool(forced.server, toolName, args, { signal, inject: forced.server?.injectDefaults || {} })
-        }
-      }
-      if (signal.aborted) throw new Error('已中止')
-      if (!res.ok) {
+      // 入参校验拦截：必填缺失 / 类型不符 / 枚举非法时绝不发起调用，提示用户按格式补充
+      const issues = validateToolArgs(schema, args)
+      if (issues.length) {
         draft.status = 'error'
-        draft.error = `工具「${toolName}」调用失败：${res.error || '未知错误'}`
+        draft.error = `工具「${toolName}」入参不满足要求，已拦截本次查询：${issues.join('；')}。请按格式补充后重新发送。必填参数：${requiredFormatHint(schema)}`
         state.error = draft.error
         skipModel = true
       } else {
-        const toolText = String(res.text || '').slice(0, MCP_RESULT_LIMIT) || '（工具无文本输出）'
-        if (useDify) {
-          content = `${content}\n\n[工具 ${toolName} 返回]\n${toolText}`
+        draft.content = `🔧 正在调用工具「${toolName}」…`
+        let res = await callTool(forced.server, toolName, args, {
+          signal, inject: forced.server?.injectDefaults || {}
+        })
+        // 参数校验类错误 → 让模型重绑一次再试（自愈，新增工具无需逐工具适配）
+        if (!res.ok && isArgValidationError(res.error) && !useDify) {
+          const bound = await llmBindToolArgs({ cfg, inputSchema: schema, text: content, signal })
+          if (bound) {
+            args = bound
+            coerceArgsToSchema(schema, args)
+            applyMcpAccessToken(args)
+            res = await callTool(forced.server, toolName, args, { signal, inject: forced.server?.injectDefaults || {} })
+          }
+        }
+        if (signal.aborted) throw new Error('已中止')
+        if (!res.ok) {
+          draft.status = 'error'
+          draft.error = `工具「${toolName}」调用失败：${res.error || '未知错误'}`
+          state.error = draft.error
+          skipModel = true
         } else {
-          const toolMsg = createMessageRecord({
-            sessionId, role: 'tool', content: toolText, status: 'done',
-            model: `MCP · ${forced.serverName || ''}`,
-            tool: { serverName: forced.serverName, toolName, args, elapsed: res.elapsed || 0 }
-          })
-          // 工具结果气泡必须排在助手回答之前：插到 draft 前面，而不是追加到末尾
-          const di = bucket.indexOf(draft)
-          if (di >= 0) bucket.splice(di, 0, toolMsg)
-          else bucket.push(toolMsg)
+          const toolText = String(res.text || '').slice(0, MCP_RESULT_LIMIT) || '（工具无文本输出）'
+          if (useDify) {
+            content = `${content}\n\n[工具 ${toolName} 返回]\n${toolText}`
+          } else {
+            const toolMsg = createMessageRecord({
+              sessionId, role: 'tool', content: toolText, status: 'done',
+              model: `MCP · ${forced.serverName || ''}`,
+              tool: { serverName: forced.serverName, toolName, args, elapsed: res.elapsed || 0 }
+            })
+            // 工具结果气泡必须排在助手回答之前：插到 draft 前面，而不是追加到末尾
+            const di = bucket.indexOf(draft)
+            if (di >= 0) bucket.splice(di, 0, toolMsg)
+            else bucket.push(toolMsg)
+          }
         }
       }
     } catch (e) {
@@ -1138,6 +1329,7 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
         const res = await callProvider({
           cfg, messages: ctx, thinking, signal, onDelta, onReasoning,
           conversationId: useDify ? (session?.difyConversationId || '') : undefined,
+          sessionId,
           tools: specs.length ? specs : undefined
         })
         // Dify 多轮依赖 conversation_id，首轮返回后写回会话头，后续追问自动续接
@@ -1186,39 +1378,12 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
           ...ran.toolMessages
         ]
       }
-    } else if (isRemote.value) {
-      const res = await streamChatCompletion({
-        apiUrl: chatApiUrl.value, sessionId, messages: context,
-        model: state.settings.model, thinking, signal, onDelta, onReasoning
-      })
-      if (!res.ok && !res.aborted) {
-        // 流式不可用时退化为一次性补全
-        const once = await requestChatCompletion({
-          apiUrl: chatApiUrl.value, sessionId, messages: context,
-          model: state.settings.model, thinking, signal
-        })
-        if (once.ok) {
-          draft.content = once.message.content
-          draft.reasoning = once.message.reasoning
-          draft.images = once.message.images
-        } else {
-          draft.status = 'error'
-          draft.error = once.error || res.error
-          state.error = draft.error
-        }
-      } else if (res.aborted) {
-        draft.status = 'aborted'
-      }
     } else {
-      const res = await mockStreamReply({
-        question: content, thinking, signal, onDelta, onReasoning
-      })
-      if (res.aborted) draft.status = 'aborted'
-      else if (!res.ok) {
-        draft.status = 'error'
-        draft.error = res.error
-        state.error = res.error
-      }
+      // 没有任何可用模型（已启用列表为空，或选中项被删/停用后回落失败）：
+      // 明确报错指引，不再走「后端默认补全」死路径
+      draft.status = 'error'
+      draft.error = '没有可用的模型，请在右上角头像菜单的「设置大模型」中添加并启用后再发送。'
+      state.error = draft.error
     }
   } catch (e) {
     draft.status = 'error'
@@ -1244,6 +1409,8 @@ export async function sendMessage({ text = '', images = [], thinking = state.set
     touchSession(state.sessions.find((s) => s.id === sessionId), preview)
     await persistSessions()
     await idbSaveMessages(sessionId, bucket)
+    // 会话与消息默认同步后端（失败仅提示，本地已落）
+    await syncTurnToRemote(sessionId, bucket, seenIds)
   }
 
   return { ok: draft.status === 'done', message: draft, error: draft.error }
@@ -1323,7 +1490,7 @@ export function useChatStore() {
     chooseModel,
     initChat,
     updateSettings,
-    switchDataMode,
+    migrateLocalToRemote,
     reloadSessions,
     createSession,
     selectSession,
@@ -1341,6 +1508,7 @@ export function useChatStore() {
     selectedMcpTool,
     setSelectedMcpTool,
     clearSelectedMcpTool,
+    toolParamsSummary,
     openAgentSession
   }
 }

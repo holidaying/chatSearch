@@ -7,12 +7,13 @@
  *   dify-chat      → POST {baseUrl}/chat-messages      头 Authorization: Bearer app-xxx
  *   dify-workflow  → POST {baseUrl}/workflows/run      头 Authorization: Bearer app-xxx
  *
- * ⚠️ apiKey 明文存放在浏览器 IndexedDB 中，仅适合个人 / 内网测试环境；
- *    正式环境应由后端代理持有密钥，前端只填代理地址（baseUrl 指向自己的服务即可）。
+ * ⚠️ apiKey 按登录用户落盘到 agent-server（chat_model_config 表），本地 IndexedDB 仅作回落缓存；
+ *    服务端为明文存储，仅适合内网环境，公网部署时应由后端代理持有密钥。
  * ⚠️ Dify 类型的 baseUrl 必须已包含 /v1（例：http://dify-host/v1），不做自动补全。
  */
 import { idbGet, idbSet } from './idb'
 import { CHAT_KEYS, newId } from './chatStore'
+import { requestGetModelConfigs, requestSaveModelConfigs } from '@/api/chat'
 
 export const PROVIDERS = {
   openai: {
@@ -49,17 +50,16 @@ export const isDifyProvider = (p) => String(p || '').startsWith('dify')
 
 export const ANTHROPIC_VERSION = '2023-06-01'
 
-/** 预置模板：首次进入自动写入，用户可自行改密钥、删除或新增 */
+/** 预置模板：首次进入自动写入，用户可自行改地址 / 模型 ID / 密钥、删除或新增（全部为全路径地址） */
 export const MODEL_PRESETS = [
   {
-    // 内网千问 token 套餐网关：经 vite/nginx 的 /llm-api 代理转发，baseUrl 必须用相对路径
-    name: '千问网关（内网代理）',
+    name: '通义千问 Plus',
     provider: 'openai',
-    baseUrl: '/llm-api/compatible-mode/v1',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     apiKey: '',
     model: 'qwen-plus',
     temperature: 0.7,
-    maxTokens: 4096,
+    maxTokens: 2048,
     thinking: false,
     vision: false
   },
@@ -75,37 +75,28 @@ export const MODEL_PRESETS = [
     vision: false
   },
   {
-    name: 'DeepSeek Reasoner',
+    // 智谱开放平台为 OpenAI 兼容协议，v4 目录即端点前缀
+    name: '智谱 GLM-4',
     provider: 'openai',
-    baseUrl: 'https://api.deepseek.com/v1',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     apiKey: '',
-    model: 'deepseek-reasoner',
-    temperature: 0.7,
-    maxTokens: 4096,
-    thinking: true,
-    vision: false
-  },
-  {
-    name: '通义千问 Plus',
-    provider: 'openai',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    apiKey: '',
-    model: 'qwen-plus',
+    model: 'glm-4-plus',
     temperature: 0.7,
     maxTokens: 2048,
     thinking: false,
     vision: false
   },
   {
-    name: 'Claude 3.7 Sonnet',
-    provider: 'anthropic',
-    baseUrl: 'https://api.anthropic.com/v1',
+    // MiniMax 提供 OpenAI 兼容接口，M1 系列支持深度思考
+    name: 'MiniMax M1',
+    provider: 'openai',
+    baseUrl: 'https://api.minimaxi.com/v1',
     apiKey: '',
-    model: 'claude-3-7-sonnet-latest',
-    temperature: 1,
-    maxTokens: 2048,
+    model: 'MiniMax-M1',
+    temperature: 0.7,
+    maxTokens: 4096,
     thinking: true,
-    vision: true
+    vision: false
   }
 ]
 
@@ -243,34 +234,70 @@ export function runtimeFromModel(cfg) {
 
 // ============ 读写 ============
 
-/** 预置播种版本：每次新增预置模板时 +1，触发存量用户增量补入 */
-const PRESET_SEED_VERSION = 2
-/** 本次版本新增的预置名称（只补这些，避免把用户已删除的旧预置加回来） */
-const PRESETS_ADDED_AT_V2 = ['千问网关（内网代理）']
+/** 预置播种版本：每次新增预置模板时 +1，触发存量用户增量补入
+ *  v5：预置收敛为 4 条（千问/DeepSeek/智谱/MiniMax），与后端服务端播种口径一致，关闭 v4 增量 */
+const PRESET_SEED_VERSION = 5
+/** 各版本新增的预置名称（只补这些，避免把用户已删除的旧预置加回来） */
+const PRESETS_ADDED_BY_VERSION = {
+  2: ['千问网关（内网代理）'],
+  3: ['智谱 GLM-4', 'MiniMax M1'],
+  // v4：修复联调期间后端快照被测试数据覆盖、原预置（千问/DeepSeek）未迁移的缺失
+  4: ['通义千问 Plus', 'DeepSeek Chat', 'DeepSeek Reasoner']
+}
 
 export async function loadModels() {
-  const saved = await idbGet(CHAT_KEYS.models)
+  // 后端为真源：登录用户优先拉取自己的模型配置（含 apiKey），按 userId 隔离
+  let remoteConfigs = null
+  try {
+    const res = await requestGetModelConfigs()
+    if (res.ok) remoteConfigs = res.configs
+  } catch (e) { /* 网络异常按无后端处理，回落本地 */ }
   let list
-  if (Array.isArray(saved) && saved.length) {
-    list = saved.map((m) => normalizeModel(m)).filter(Boolean)
+  if (remoteConfigs && remoteConfigs.length) {
+    list = remoteConfigs.map((m) => normalizeModel(m)).filter(Boolean)
   } else {
-    // 首次使用：写入预置模板（不含密钥），并落库以留下稳定 ID
-    list = MODEL_PRESETS.map((p) => normalizeModel({ ...p, builtin: true }))
-    await idbSet(CHAT_KEYS.models, list)
-    await idbSet(CHAT_KEYS.modelsSeed, PRESET_SEED_VERSION)
-    return list
+    // 远端为空或不可用：走本地读取（含预置播种）
+    list = await loadLocalModels()
   }
-  // 存量用户：按版本增量补入新增预置（按 name 去重，已存在则不重复加）
+  // 增量补入新版本预置（后端快照里也生效，按 name 去重，删除过的不再补回）
+  list = await mergeNewPresets(list)
+  // 回写：本地缓存必写；远端可达时同步后端（含首启迁移与新增预置）
+  await idbSet(CHAT_KEYS.models, list)
+  if (remoteConfigs !== null && list.length) {
+    try {
+      const res = await requestSaveModelConfigs({ configs: list })
+      if (res.ok) console.info('[modelStore] 模型配置已同步到后端')
+    } catch (e) { /* 同步失败不阻断，下次保存时重试 */ }
+  }
+  return list
+}
+
+/** 增量补入新版本预置：以本地 seed 版本号为闸门（远端快照用户同样适用） */
+async function mergeNewPresets(list) {
   const seededVersion = Number(await idbGet(CHAT_KEYS.modelsSeed)) || 0
-  if (seededVersion < PRESET_SEED_VERSION) {
-    const existing = new Set(list.map((m) => m.name))
-    const toAdd = MODEL_PRESETS.filter((p) => PRESETS_ADDED_AT_V2.includes(p.name) && !existing.has(p.name))
-    if (toAdd.length) {
-      list = [...list, ...toAdd.map((p) => normalizeModel({ ...p, builtin: true }))]
-      await idbSet(CHAT_KEYS.models, list)
-    }
-    await idbSet(CHAT_KEYS.modelsSeed, PRESET_SEED_VERSION)
+  if (seededVersion >= PRESET_SEED_VERSION) return list
+  const existing = new Set(list.map((m) => m.name))
+  const toAdd = []
+  Object.keys(PRESETS_ADDED_BY_VERSION).forEach((ver) => {
+    if (Number(ver) <= seededVersion) return
+    const names = PRESETS_ADDED_BY_VERSION[ver]
+    MODEL_PRESETS.filter((p) => names.includes(p.name) && !existing.has(p.name))
+      .forEach((p) => toAdd.push(normalizeModel({ ...p, builtin: true })))
+  })
+  await idbSet(CHAT_KEYS.modelsSeed, PRESET_SEED_VERSION)
+  return toAdd.length ? [...list, ...toAdd] : list
+}
+
+/** 本地 IndexedDB 读取（含首启预置播种），作为后端不可用时的回落 */
+async function loadLocalModels() {
+  const saved = await idbGet(CHAT_KEYS.models)
+  if (Array.isArray(saved) && saved.length) {
+    return saved.map((m) => normalizeModel(m)).filter(Boolean)
   }
+  // 首次使用：写入完整预置模板（不含密钥），并落库以留下稳定 ID
+  const list = MODEL_PRESETS.map((p) => normalizeModel({ ...p, builtin: true }))
+  await idbSet(CHAT_KEYS.models, list)
+  await idbSet(CHAT_KEYS.modelsSeed, PRESET_SEED_VERSION)
   return list
 }
 
@@ -278,6 +305,12 @@ export async function saveModels(list) {
   const arr = (Array.isArray(list) ? list : [])
     .map((m) => normalizeModel(m))
     .filter(Boolean)
+  // 本地缓存 + 后端落盘（后端为真源；失败不阻断本地编辑，下次保存重试）
   await idbSet(CHAT_KEYS.models, arr)
+  try {
+    await requestSaveModelConfigs({ configs: arr })
+  } catch (e) {
+    console.warn('[modelStore] 模型配置同步后端失败（本地已缓存）:', e)
+  }
   return arr
 }

@@ -70,8 +70,8 @@
   flex-direction: column;
   justify-content: center;
   padding: 48px 40px;
-  background: rgba(0, 212, 255, 0.03);
-  border: 1px solid rgba(0, 212, 255, 0.1);
+  background: var(--tint-bg);
+  border: 1px solid var(--tint-border);
   border-right: none;
   border-radius: 16px 0 0 16px;
 }
@@ -121,8 +121,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 212, 255, 0.08);
-  border: 1px solid rgba(0, 212, 255, 0.15);
+  background: var(--hover-bg);
+  border: 1px solid var(--tint-border);
   border-radius: 10px;
   color: var(--primary);
 }

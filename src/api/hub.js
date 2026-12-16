@@ -1,9 +1,8 @@
 /**
  * 中枢（znt-dashboard）登录态
  *
- * chatSearch 自身的登录是 mock 的，账号与中枢不互通，不产生中枢 token；而业务智能体
- * / 技能管理都要带 `Authorization: Bearer <Admin-Token>` 访问中枢接口。这里在登录时
- * 用固定的中枢账号换取 token 并落到 localStorage 的 Admin-Token 键上，
+ * chatSearch 与 dashboard（锋智中枢）共用同一账号体系：登录页输入的账号密码经
+ * hubLogin() 调 /auth/login 校验并换取 token，落到 localStorage 的 Admin-Token 键上，
  * 与 agent.js 的 hubAuthHeaders() / skill.js 保持同一读取口径。
  *
  * 中枢接口约定（AuthController.login）：
@@ -16,14 +15,6 @@ import { DEFAULT_HUB_API_URL } from './agent'
 
 const TOKEN_KEY = 'Admin-Token'
 const HINT_KEY = 'hub-login-hint'
-
-/**
- * 登录中枢用的固定账号（内网演示环境的中枢管理员）。
- * 传参调用 hubLogin(u, p) 可以覆盖；改密码只需要改这两行。
- * ⚠️ 明文写在源码里只适用于内网演示，正式环境应改为后端代理或让用户自行填写。
- */
-export const HUB_DEFAULT_USERNAME = 'admin'
-export const HUB_DEFAULT_PASSWORD = 'Hfxx@123456'
 
 function toBase64(value) {
   const bytes = new TextEncoder().encode(String(value ?? ''))
@@ -58,13 +49,12 @@ export function getHubLoginHint() {
 }
 
 /**
- * 换取中枢 token。缺省用 HUB_DEFAULT_USERNAME / HUB_DEFAULT_PASSWORD，
- * 也可显式传账号密码覆盖（例如中枢换账号时）。
+ * 用传入的 dashboard 账号密码换取中枢 token（来自登录页，不再有默认账号）。
  * 返回 { ok, token, error }，不抛异常。
  */
 export async function hubLogin(username, password, { apiUrl: base, signal } = {}) {
-  const user = String(username || HUB_DEFAULT_USERNAME)
-  const pass = String(password || HUB_DEFAULT_PASSWORD)
+  const user = String(username ?? '')
+  const pass = String(password ?? '')
   const root = String(base || DEFAULT_HUB_API_URL).replace(/\/+$/, '')
   const fail = (error) => {
     setHubLoginHint(error)

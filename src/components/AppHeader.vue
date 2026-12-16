@@ -83,6 +83,35 @@
 
         <Transition name="dd">
           <div v-if="menuOpen" class="dropdown" role="menu">
+            <button class="dd-item" type="button" :class="{ on: themeOpen }" @click="themeOpen = !themeOpen">
+              <span class="dd-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="5" />
+                  <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
+                </svg>
+              </span>
+              <span class="dd-label">主题</span>
+              <span class="dd-badge ghost">{{ themeModeLabel }}</span>
+              <svg class="dd-arrow" :class="{ on: themeOpen }" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 6 15 12 9 18" />
+              </svg>
+            </button>
+
+            <div v-if="themeOpen" class="dd-panel theme-panel">
+              <button
+                v-for="opt in THEME_OPTIONS"
+                :key="opt.value"
+                class="theme-opt"
+                type="button"
+                :class="{ on: themeMode === opt.value }"
+                @click="applyThemeMode(opt.value)"
+              >
+                <span class="theme-opt-check">{{ themeMode === opt.value ? '✓' : '' }}</span>
+                <span>{{ opt.label }}</span>
+                <span class="theme-opt-sub">{{ opt.sub }}</span>
+              </button>
+            </div>
+
             <button class="dd-item" type="button" title="配置可调用的大模型" @click="openModelManager">
               <span class="dd-ico">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -102,7 +131,7 @@
                   <path d="M12 18v3" />
                 </svg>
               </span>
-              <span class="dd-label">设置智能体拉取接口</span>
+              <span class="dd-label">配置设置</span>
               <svg class="dd-arrow" :class="{ on: apiOpen }" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="9 6 15 12 9 18" />
               </svg>
@@ -111,6 +140,17 @@
             <div v-if="apiOpen" class="dd-panel">
               <ApiSettingsPanel :settings="state.settings" show-cancel @save="onSaveSettings" @cancel="apiOpen = false" />
             </div>
+
+            <button class="dd-item" type="button" title="配置全局规则与记忆，注入每次对话" @click="openRulesMemory">
+              <span class="dd-ico">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                </svg>
+              </span>
+              <span class="dd-label">规则和记忆</span>
+              <span v-if="memoryCount" class="dd-badge">{{ memoryCount }}</span>
+            </button>
           </div>
         </Transition>
       </div>
@@ -130,6 +170,12 @@
       @change="refreshModelCount"
       @toast="flash"
     />
+
+    <RulesMemoryDialog
+      :open="rulesOpen"
+      @close="rulesOpen = false"
+      @toast="flash"
+    />
   </header>
 </template>
 
@@ -138,9 +184,12 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import ModelManager from './ModelManager.vue'
 import ApiSettingsPanel from './ApiSettingsPanel.vue'
+import RulesMemoryDialog from './RulesMemoryDialog.vue'
 import { useModelStore } from '@/composables/useModelStore'
 import { useChatStore } from '@/composables/useChatStore'
+import { rulesMemory } from '@/composables/useRulesMemory'
 import { useToast } from '@/composables/useToast'
+import { getThemeMode, setThemeMode } from '@/utils/theme'
 import { hubLogout } from '@/api/hub'
 
 const props = defineProps({
@@ -153,11 +202,13 @@ const router = useRouter()
 const currentUser = ref(localStorage.getItem('username') || 'Admin')
 
 const { modelState, ensureModels } = useModelStore()
-const { state, updateSettings, ensureAgents } = useChatStore()
+const { state, updateSettings } = useChatStore()
 const { show: showToast } = useToast()
 const modelsOpen = ref(false)
+const rulesOpen = ref(false)
 
 const modelCount = computed(() => modelState.list.filter((m) => m.enabled).length)
+const memoryCount = computed(() => rulesMemory.memories.filter((m) => m.enabled !== false).length)
 
 /* ── 用户下拉菜单：鼠标移入展开，点击固定，外部点击 / Esc 收起 ── */
 const menuRoot = ref(null)
@@ -169,6 +220,7 @@ let hoverTimer = null
 
 function hoverIn() {
   clearTimeout(hoverTimer)
+  themeMode.value = getThemeMode()
   menuOpen.value = true
 }
 
@@ -190,7 +242,26 @@ function closeMenu() {
   clearTimeout(hoverTimer)
   menuPinned.value = false
   apiOpen.value = false
+  themeOpen.value = false
   menuOpen.value = false
+}
+
+// ---- 主题切换（亮色 / 暗色 / 跟随系统），见 utils/theme.js ----
+const THEME_OPTIONS = [
+  { value: 'light', label: '亮色', sub: '浅色界面' },
+  { value: 'dark', label: '暗色', sub: '深色界面' },
+  { value: 'system', label: '跟随系统', sub: '随操作系统的外观设置' }
+]
+const themeOpen = ref(false)
+const themeMode = ref(getThemeMode())
+const themeModeLabel = computed(() => {
+  const hit = THEME_OPTIONS.find((o) => o.value === themeMode.value)
+  return hit ? hit.label : '暗色'
+})
+
+function applyThemeMode(mode) {
+  setThemeMode(mode)
+  themeMode.value = mode
 }
 
 function toggleApi() {
@@ -226,8 +297,6 @@ onUnmounted(() => {
 
 async function onSaveSettings(patch) {
   await updateSettings(patch)
-  // 智能体 / 中枢地址变更后立即重新拉取，无需刷新页面
-  if (patch.hubApiUrl !== undefined || patch.agentApiUrl !== undefined) ensureAgents(true)
   flash('接口设置已保存并生效')
   closeMenu()
 }
@@ -235,6 +304,11 @@ async function onSaveSettings(patch) {
 function openModelManager() {
   closeMenu()
   modelsOpen.value = true
+}
+
+function openRulesMemory() {
+  closeMenu()
+  rulesOpen.value = true
 }
 
 function refreshModelCount() {
@@ -283,6 +357,12 @@ const modules = [
         label: '报告模板',
         path: '/templates',
         icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>'
+      },
+      {
+        id: 'alarm-check',
+        label: '警情核查',
+        path: '/alarm-check',
+        icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M9 22h.01"/><path d="M15 22h.01"/></svg>'
       }
     ]
   },
@@ -353,9 +433,9 @@ function handleLogout() {
   align-items: center;
   gap: 18px;
   padding: 0 24px;
-  background: rgba(6, 9, 18, 0.98);
-  border-bottom: 1px solid rgba(0, 212, 255, 0.2);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+  background: var(--navbar-bg);
+  border-bottom: 1px solid var(--tint-border);
+  box-shadow: var(--shadow-md);
   position: sticky;
   top: 0;
   z-index: 300;
@@ -377,8 +457,8 @@ function handleLogout() {
   background: transparent; border: 1px solid transparent;
   font-family: inherit; transition: all 0.22s;
 }
-.user-info:hover, .user-info.on { border-color: rgba(0, 212, 255, 0.3); background: rgba(0, 212, 255, 0.08); }
-.user-avatar { width: 36px; height: 36px; border-radius: 50%; background: rgba(0, 212, 255, 0.12); border: 1px solid rgba(0, 212, 255, 0.3); display: flex; align-items: center; justify-content: center; color: var(--primary); }
+.user-info:hover, .user-info.on { border-color: var(--primary); background: var(--hover-bg); }
+.user-avatar { width: 36px; height: 36px; border-radius: 50%; background: var(--hover-bg); border: 1px solid var(--tint-border); display: flex; align-items: center; justify-content: center; color: var(--primary); }
 .username { font-size: 14px; color: var(--text-primary); font-weight: 500; }
 .caret { color: var(--text-muted); transition: transform 0.22s; }
 .user-info.on .caret { transform: rotate(180deg); color: var(--primary); }
@@ -389,7 +469,7 @@ function handleLogout() {
   gap: 7px;
   padding: 9px 20px;
   border-radius: 10px;
-  border: 1px solid rgba(0, 212, 255, 0.25);
+  border: 1px solid var(--tint-border);
   background: transparent;
   color: var(--text-secondary);
   font-size: 14px;
@@ -409,8 +489,8 @@ function handleLogout() {
   margin-left: 8px;
   padding: 3px;
   border-radius: 12px;
-  background: rgba(0, 212, 255, 0.05);
-  border: 1px solid rgba(0, 212, 255, 0.14);
+  background: var(--tint-bg);
+  border: 1px solid var(--tint-border);
 }
 .module-btn {
   display: inline-flex;
@@ -431,7 +511,7 @@ function handleLogout() {
 }
 .module-btn:hover {
   color: var(--primary);
-  background: rgba(0, 212, 255, 0.08);
+  background: var(--hover-bg);
 }
 .module-btn.active {
   border-color: var(--primary);
@@ -449,7 +529,7 @@ function handleLogout() {
 .module-panel {
   position: absolute; top: calc(100% + 10px); left: 0; z-index: 320;
   min-width: 168px; padding: 6px; border-radius: 12px;
-  background: rgba(8, 14, 26, 0.985); border: 1px solid rgba(0, 212, 255, 0.26);
+  background: var(--card-bg); border: 1px solid var(--tint-border);
   box-shadow: 0 16px 46px rgba(0, 0, 0, 0.62);
 }
 /* 悬停间隙过渡：面板与按钮之间留 10px 也不会误收起 */
@@ -471,7 +551,7 @@ function handleLogout() {
 .dropdown {
   position: absolute; top: calc(100% + 8px); right: 0; z-index: 320;
   width: 336px; padding: 6px; border-radius: 12px;
-  background: rgba(8, 14, 26, 0.985); border: 1px solid rgba(0, 212, 255, 0.26);
+  background: var(--card-bg); border: 1px solid var(--tint-border);
   box-shadow: 0 16px 46px rgba(0, 0, 0, 0.62);
 }
 .dd-item {
@@ -480,8 +560,8 @@ function handleLogout() {
   background: transparent; border: 1px solid transparent;
   color: var(--text-secondary); font-family: inherit; font-size: 13px; transition: all 0.18s;
 }
-.dd-item:hover { color: var(--primary); background: rgba(0, 212, 255, 0.09); border-color: rgba(0, 212, 255, 0.22); }
-.dd-item.on { color: var(--primary); background: rgba(0, 212, 255, 0.12); border-color: rgba(0, 212, 255, 0.3); }
+.dd-item:hover { color: var(--primary); background: var(--hover-bg); border-color: rgba(0, 212, 255, 0.22); }
+.dd-item.on { color: var(--primary); background: var(--hover-bg); border-color: var(--primary); }
 .dd-ico { display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--primary); flex-shrink: 0; }
 .dd-ico :deep(svg) { width: 16px; height: 16px; }
 .dd-label { flex: 1; min-width: 0; }
@@ -494,8 +574,26 @@ function handleLogout() {
 .dd-arrow.on { transform: rotate(90deg); color: var(--primary); }
 .dd-panel {
   margin-top: 6px; padding: 12px; border-radius: 10px;
-  background: rgba(4, 8, 18, 0.6); border: 1px solid rgba(0, 212, 255, 0.16);
+  background: var(--card-bg); border: 1px solid var(--tint-border);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
   max-height: calc(100vh - 140px); overflow-y: auto;
+}
+/* 主题切换面板（亮色 / 暗色 / 跟随系统） */
+.theme-panel { padding: 6px; }
+.theme-opt {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 8px 10px; border: none; border-radius: 8px; cursor: pointer;
+  background: transparent; color: var(--text-primary);
+  font-size: 13px; text-align: left; transition: background 0.15s;
+}
+.theme-opt:hover { background: var(--hover-bg); }
+.theme-opt.on { background: var(--tint-bg); color: var(--primary); }
+.theme-opt-check { width: 16px; flex-shrink: 0; text-align: center; color: var(--primary); font-weight: 700; }
+.theme-opt-sub { margin-left: auto; font-size: 11px; color: var(--text-muted); }
+/* 主题菜单项右侧的当前模式徽标（弱化态） */
+.dd-badge.ghost {
+  color: var(--text-muted); background: transparent;
+  border: 1px solid var(--tint-border);
 }
 .dd-enter-active, .dd-leave-active { transition: all 0.18s ease; transform-origin: top right; }
 .dd-enter-from, .dd-leave-to { opacity: 0; transform: scale(0.96) translateY(-4px); }

@@ -137,6 +137,32 @@ export const PLACEHOLDER_IMG =
     </svg>`
   )
 
+/** 构造 xlsx 的 Blob（exportXlsx 与「上传到后端换取下载直链」共用同一份生成逻辑） */
+export function buildXlsxBlob(rows, columns, sheetName = '轨迹数据') {
+  const aoa = [columns.map(c => c.title)]
+  rows.forEach(r => aoa.push(columns.map(c => r[c.key] ?? '')))
+  const ws = XLSX.utils.aoa_to_sheet(aoa)
+  ws['!cols'] = columns.map(c => ({ wch: c.width || 16 }))
+  const wb = XLSX.utils.book_new()
+  const safeSheet = String(sheetName || '轨迹数据').replace(/[\\/*?[\]:]/g, '').slice(0, 31) || '轨迹数据'
+  XLSX.utils.book_append_sheet(wb, ws, safeSheet)
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' })
+  return new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+}
+
+/** 构造 xlsx 并转 base64（警情核查任务结果上传 agent-server 用） */
+export async function buildXlsxBase64(rows, columns, sheetName = '轨迹数据') {
+  const blob = buildXlsxBlob(rows, columns, sheetName)
+  const buf = await blob.arrayBuffer()
+  const bytes = new Uint8Array(buf)
+  let binary = ''
+  const CHUNK = 0x8000
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK))
+  }
+  return btoa(binary)
+}
+
 /**
  * 批量导出为 xlsx
  * @param {Array<object>} rows 数据行
@@ -145,14 +171,15 @@ export const PLACEHOLDER_IMG =
  * @param {string} sheetName 工作表名，默认「轨迹数据」；Excel 限制 31 字符且不含 []:*?/\
  */
 export function exportXlsx(rows, columns, fileName, sheetName = '轨迹数据') {
-  const aoa = [columns.map(c => c.title)]
-  rows.forEach(r => aoa.push(columns.map(c => r[c.key] ?? '')))
-  const ws = XLSX.utils.aoa_to_sheet(aoa)
-  ws['!cols'] = columns.map(c => ({ wch: c.width || 16 }))
-  const wb = XLSX.utils.book_new()
-  const safeSheet = String(sheetName || '轨迹数据').replace(/[\\/*?[\]:]/g, '').slice(0, 31) || '轨迹数据'
-  XLSX.utils.book_append_sheet(wb, ws, safeSheet)
-  XLSX.writeFile(wb, `${fileName}.xlsx`)
+  const blob = buildXlsxBlob(rows, columns, sheetName)
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${fileName}.xlsx`
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
 }
 
 /** 批量导出为 csv（带 BOM，Excel 打开不乱码） */

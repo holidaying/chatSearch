@@ -184,22 +184,22 @@ onMounted(() => { ensure().catch(() => {}) })
 .dwp-refresh:hover { color: var(--primary); border-color: rgba(0, 212, 255, 0.45); background: rgba(0, 212, 255, 0.1); }
 .dwp-select, .dwp-i {
   width: 100%; height: 36px; padding: 0 10px; border-radius: 9px; font-family: inherit; font-size: 12.5px;
-  background: rgba(0, 0, 0, 0.34); border: 1px solid rgba(0, 212, 255, 0.2); color: var(--text-primary);
+  background: rgba(0, 0, 0, 0.34); border: 1px solid var(--tint-border); color: var(--text-primary);
 }
-.dwp-select:focus, .dwp-i:focus { outline: none; border-color: rgba(0, 212, 255, 0.5); }
+.dwp-select:focus, .dwp-i:focus { outline: none; border-color: var(--primary); }
 .dwp-row { display: grid; grid-template-columns: 1fr 1.3fr; gap: 10px; }
 .dwp-tpl { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
 .dwp-tpl-in { min-width: 0; }
 .dwp-tpl-btn {
   height: 36px; padding: 0 12px; border-radius: 9px; cursor: pointer; font-family: inherit; font-size: 12px;
-  color: var(--primary); background: rgba(0, 212, 255, 0.12); border: 1px solid rgba(0, 212, 255, 0.4);
+  color: var(--primary); background: var(--hover-bg); border: 1px solid var(--tint-border);
   white-space: nowrap;
 }
 .dwp-tpl-btn:hover { background: rgba(0, 212, 255, 0.24); }
 .dwp-bom { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-muted); cursor: pointer; }
 .dwp-vars { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .dwp-link { background: none; border: none; padding: 0; cursor: pointer; color: var(--primary); font-size: 12px; font-family: inherit; text-decoration: underline; }
-.dwp-varlist { margin: 0; padding: 8px 10px; list-style: none; border-radius: 9px; background: rgba(0, 212, 255, 0.06); border: 1px solid rgba(0, 212, 255, 0.18); }
+.dwp-varlist { margin: 0; padding: 8px 10px; list-style: none; border-radius: 9px; background: var(--hover-bg); border: 1px solid var(--tint-border); }
 .dwp-varlist li { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-secondary); padding: 3px 0; }
 .dwp-varlist em { font-style: normal; font-size: 11px; color: var(--text-muted); }
 .dwp-varlist i { font-style: normal; font-size: 10.5px; color: #ffb020; }
